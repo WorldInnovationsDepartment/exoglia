@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { COMMANDS, parseGlobalArgs, runMain } from "../src/main.ts";
 import { VERSION } from "../src/version.ts";
@@ -23,6 +23,7 @@ async function capture(argv: string[], opts: { cwd?: string } = {}) {
 function repo(): string {
   const d = realpathSync(tempDir("exo-main-"));
   git(d, ["init", "-q"]);
+  mkdirSync(join(d, "Metrics"));
   return d;
 }
 

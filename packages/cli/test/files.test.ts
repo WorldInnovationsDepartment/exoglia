@@ -82,6 +82,7 @@ describe("writer file paths", () => {
     expect(registryFilePath("relay")).toBe("Metrics/registry/relay.jsonl");
     const d = realpathSync(tempDir());
     git(d, ["init", "-q"]);
+    mkdirSync(join(d, "Metrics"));
     git(d, ["config", "--local", "exo.writer", "mac"]);
     const ctx = await createContext({ vault: d, env: { EXO_NOW: "2026-11-23T10:00:00.000Z" } });
     expect(await writerFiles(ctx)).toEqual({

@@ -18,6 +18,8 @@ import {
   buildCapture,
   buildEvent,
   canonicalEntityName,
+  createUlidFactory,
+  entityRecordIds,
   isDate,
   isMetricId,
   localToUtc,
@@ -32,9 +34,12 @@ import {
   type CaptureRecord,
   type EntityRecord,
   type EventRecord,
+  type Located,
   type MetricDef,
   type Registry,
+  type RegistryRecord,
   type ResolvedLog,
+  ulidTime,
 } from "@exoglia/core";
 
 export const IMPORT_WRITER = "import-wetware";
@@ -392,7 +397,8 @@ export interface PlanInput {
   /** Base name of the export file (for the capture text and the report). */
   fileName: string;
   /** The vault as loaded under the lock. */
-  vault: { log: ResolvedLog; registry: Registry };
+  /** `registryRecords`: when given, a re-declared entity gets an id after every earlier declaration of it. */
+  vault: { log: ResolvedLog; registry: Registry; registryRecords?: readonly Located<RegistryRecord>[] };
   /** The run's instant (capture and entity `recorded_at`). */
   now: Date;
   /** The local day used as `created`/`updated` of new notes, `YYYY-MM-DD`. */
@@ -613,7 +619,11 @@ export function planImport(input: PlanInput): ImportResult<ImportPlan> {
       report.entities.already_declared.push(name);
       continue;
     }
-    const r = validateEntity({ kind: "entity", id: newId(), recorded_at: nowIso, src: IMPORT_WRITER, ...decl, aliases: [], capture: captureId });
+    // A re-declaration wins only when its id is the greatest of the entity's declarations, also
+    // against a declaration made on a clone whose clock is ahead.
+    const earlier = vault.registryRecords === undefined ? [] : entityRecordIds(vault.registryRecords, decl);
+    const id = newId();
+    const r = validateEntity({ kind: "entity", id: earlier.every((x) => x < id) ? id : createUlidFactory({ now: () => Math.max(input.now.getTime(), ...earlier.map((x) => ulidTime(x) + 1)) })(), recorded_at: nowIso, src: IMPORT_WRITER, ...decl, aliases: [], capture: captureId });
     if (!r.ok) {
       for (const q of r.problems) problems.push({ table: "exercises", id: ex.id, message: q.message });
       continue;

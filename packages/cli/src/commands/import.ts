@@ -108,7 +108,19 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     if (!planned.ok) fail("the import failed validation", planned.problems);
     const plan = planned.value;
     if (args.dryRun) return { status: "dry_run", report: plan.report };
-    if (plan.empty) return { status: "nothing_to_import", report: plan.report };
+    if (plan.empty) {
+      // Nothing new; still commit what earlier writes left uncommitted, if anything.
+      const res = await applyWrite(ctx, {
+        writer: IMPORT_WRITER,
+        notes: [],
+        registryRecords: [],
+        logRecords: [],
+        message: "metrics: commit records left uncommitted by an earlier write",
+        noSync: args.noSync,
+      });
+      warnIfNotCommitted(ctx, res.sync);
+      return { status: "nothing_to_import", report: plan.report };
+    }
     const res = await applyWrite(ctx, {
       writer: IMPORT_WRITER,
       notes: plan.notes,

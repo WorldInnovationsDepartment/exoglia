@@ -39,6 +39,35 @@ export function fold(s: string): string {
     .trim();
 }
 
+/**
+ * Cyrillic and Greek letters (lower case, as `fold` leaves them) that look like a Latin letter,
+ * mapped to that letter. Upper-case look-alikes (В, Н, М, Т, К) are covered through their lower
+ * case forms.
+ */
+const CONFUSABLE: Record<string, string> = {
+  // Cyrillic
+  а: "a", в: "b", с: "c", ԁ: "d", е: "e", һ: "h", н: "h", і: "i", ј: "j", к: "k", ӏ: "l", м: "m",
+  о: "o", р: "p", ԛ: "q", ѕ: "s", т: "t", υ: "u", ѵ: "v", ԝ: "w", х: "x", у: "y", ү: "y",
+  // Greek
+  α: "a", β: "b", ε: "e", η: "n", ι: "i", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t", χ: "x", γ: "y", ζ: "z",
+};
+
+/**
+ * The skeleton of a name, a stricter comparison than `fold` used only to stop a NEW name that
+ * merely looks like an existing one: folded, Cyrillic and Greek letters that look like Latin ones
+ * mapped to the Latin letter, and everything that is not a letter or digit removed
+ * (`bicеps curl` with a Cyrillic `е`, `biceps-curl` and `biceps curl.` all give `bicepscurl`).
+ * Never used for ordinary resolution.
+ */
+export function skeleton(s: string): string {
+  let out = "";
+  for (const ch of fold(s)) {
+    const c = CONFUSABLE[ch] ?? ch;
+    if (/[\p{L}\p{N}]/u.test(c)) out += c;
+  }
+  return out;
+}
+
 /** True when the string has at least one letter or digit (any script). A name without one is rejected. */
 export function hasLetterOrDigit(s: string): boolean {
   return /[\p{L}\p{N}]/u.test(s);

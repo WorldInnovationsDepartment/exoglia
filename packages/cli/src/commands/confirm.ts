@@ -15,10 +15,21 @@
 // this capture already learned are not appended again. Everything left uncommitted goes into
 // this attempt's single commit. The pending file is removed only when everything is on disk
 // and committed.
+//
+// Events already in the log are not an error: when every event of the batch is there (under this
+// capture, or under another one: the batch was resent with exo log, or arrived from the other
+// clone), confirm commits whatever is still uncommitted, removes the pending file and reports the
+// batch as already logged (exit 0), as a redelivered exo log does.
+//
+// Records whose effect depends on sorting after existing ones get ids minted after them, so a
+// clone whose clock is behind still decides: an `alias` after every `alias` and `alias-removed`
+// of the same name and target, an `entity` after every declaration of the same entity.
 
 import { existsSync, readFileSync } from "node:fs";
 import {
+  aliasRecordIds,
   buildRegistry,
+  entityRecordIds,
   fold,
   isUlid,
   localDate,
@@ -48,7 +59,7 @@ import { readPending, removePending, writePending } from "../pending.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderApplied, renderDuplicate, renderLoggedSummary } from "../summary.ts";
-import { applyWrite, assertWritableRepo, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
+import { applyWrite, assertWritableRepo, idAfter, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
 import { eventJson, metricLookup, syncJson } from "./log.ts";
 
 const USAGE = "Usage: exo confirm <proposal-id> [--no-sync]";
@@ -87,7 +98,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   const writer = await ctx.writerId();
 
   type Out =
-    | { kind: "duplicate"; count: number; dedupe: string | undefined }
+    | { kind: "duplicate"; count: number; dedupe: string | undefined; sync: SyncResult }
     | {
         kind: "logged";
         sync: SyncResult;
@@ -118,7 +129,11 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     // is notes, registry, events (each registry and event append is one write), so a capture
     // in the log means everything was written and only the commit can be missing.
     const regFile = registryFilePath(writer);
-    const createdHere = vault.registryRecords.filter((l) => l.record.kind === "created" && l.record.proposal === proposal);
+    // `created` records of this proposal, or of an earlier proposal for the same message whose
+    // capture id this one inherited (exo log).
+    const createdHere = vault.registryRecords.filter(
+      (l) => l.record.kind === "created" && (l.record.proposal === proposal || l.record.capture === captureId),
+    );
     const ofCapture = vault.registryRecords.filter((l) => l.record.kind !== "created" && l.record.capture === captureId);
     const commitPaths = new Set<string>([...createdHere, ...ofCapture].map((l) => l.file));
     const createdFor = (what: "metric" | "entity", metric: string, kind?: string, name?: string) =>
@@ -203,7 +218,8 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     }
     const withNotes = notes.length === 0 ? vault.registry : buildRegistry({ notes: [...vault.files.notes, ...notes], records: vault.registryRecords });
 
-    // 2. New entities and learned aliases (and learned aliases that the answers replace).
+    // 2. New entities and learned aliases (and learned aliases that the answers replace). Their
+    // ids sort after every existing record they must win against (clock skew between clones).
     const forget: LearnedAlias[] = [];
     for (const d of p.decisions) {
       if (d.kind === "create_entity") {
@@ -223,7 +239,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
           }
           records.push(
             must(
-              validateEntity({ kind: "entity", id: newId(), recorded_at: recordedAt, src: writer, metric: d.metric, entity_kind: d.entity_kind, name: d.name, tags: d.tags, aliases: d.aliases, capture: captureId }),
+              validateEntity({ kind: "entity", id: idAfter(newId, now, entityRecordIds(vault.registryRecords, d)), recorded_at: recordedAt, src: writer, metric: d.metric, entity_kind: d.entity_kind, name: d.name, tags: d.tags, aliases: d.aliases, capture: captureId }),
               "entity record",
             ),
           );
@@ -282,7 +298,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
           applied.push(d);
           continue;
         }
-        const rec: Record<string, unknown> = { kind: "alias", id: newId(), recorded_at: recordedAt, src: writer, alias: d.alias, metric: d.metric };
+        const rec: Record<string, unknown> = { kind: "alias", id: idAfter(newId, now, aliasRecordIds(vault.registryRecords, d)), recorded_at: recordedAt, src: writer, alias: d.alias, metric: d.metric };
         if (d.entity_kind !== undefined && d.name !== undefined) {
           rec.entity_kind = d.entity_kind;
           rec.name = d.name;
@@ -320,12 +336,21 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       captureId,
     });
 
-    const nothingYet = notesOnDisk.length === 0 && commitPaths.size === 0;
-    if (plan.outcome === "duplicate" && nothingYet) {
-      removePending(ctx.gitDir, proposal);
-      return { kind: "duplicate", count: plan.skipped.length, dedupe: p.batch.dedupe };
+    if (plan.outcome === "duplicate") {
+      // Every event is already in the log (under another capture). Not an error: commit what an
+      // earlier attempt left uncommitted and finish the proposal.
+      const res = await applyWrite(ctx, {
+        writer,
+        notes: [],
+        registryRecords: [],
+        logRecords: [],
+        commitPaths: [...commitPaths],
+        message: `metrics: confirm ${proposal}, already logged`,
+        noSync: args.noSync,
+      });
+      if (res.sync.committed || res.sync.reason === "nothing-to-commit") removePending(ctx.gitDir, proposal);
+      return { kind: "duplicate", count: plan.skipped.length, dedupe: p.batch.dedupe, sync: res.sync };
     }
-    if (plan.outcome === "duplicate") stale.push("its events are already in the log under another capture");
     if (plan.outcome === "error") stale.push(...plan.errors.map((e) => e.message));
     if (plan.outcome === "pending") stale.push(...plan.decisions.map((d) => `still unresolved: ${d.kind} for events ${d.events.join(", ")}`));
     if (stale.length > 0 || plan.outcome !== "logged" || plan.capture === null)
@@ -350,6 +375,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   });
 
   if (out.kind === "duplicate") {
+    warnIfNotCommitted(ctx, out.sync);
     const message = renderDuplicate(out.count, out.dedupe);
     if (ctx.json) ctx.printJson({ status: "duplicate", message });
     else ctx.print(message);

@@ -430,3 +430,47 @@ describe("ambiguous names, create, metric id typos, rejected inputs", () => {
     expect(plan({ text: "x", events: [{ metric: "sport.boxing", value: 1 }] }, state(), { tz: "europe/kyiv" }).records[0]?.tz).toBe("Europe/Kyiv");
   });
 });
+
+describe("planning a large batch against a large vault", () => {
+  test("20,000 set events against 50,000 logged events plan in a few seconds, with the same set indexes and sessions", () => {
+    // 50,000 sets spread over 100 days (one exercise per day), then 20,000 new sets on one of those days.
+    const exercises = ["bench press", "pull-up", "squat", "dips", "row"];
+    const log: LogRecord[] = [];
+    const ids = createUlidFactory({ now: () => Date.parse("2026-07-01T00:00:00.000Z") });
+    const capture = ids();
+    const sessions = Array.from({ length: 100 }, () => ids());
+    for (let i = 0; i < 50_000; i++) {
+      const day = i % 100;
+      const ts = new Date(Date.parse("2026-07-01T08:00:00.000Z") + day * 86_400_000 + i).toISOString();
+      const r = buildEvent({
+        id: ids(),
+        ts,
+        tz: "UTC",
+        recorded_at: ts,
+        metric: "gym.set",
+        attrs: { exercise: exercises[i % 5]!, set_index: Math.floor(i / 500) + 1, reps: 5 },
+        src: "seed",
+        capture,
+        session: sessions[day]!,
+      });
+      if (!r.ok) throw new Error(r.problems.map((p) => p.message).join("; "));
+      log.push(r.value);
+    }
+    const vault = state(
+      exercises.map((e) => entity(e)),
+      log,
+    );
+    const events = Array.from({ length: 20_000 }, (_, i) => ({ metric: "gym.set", at: "2026-07-05T12:00:00Z", attrs: { exercise: exercises[i % 5]!, reps: 5 } }));
+    const started = performance.now();
+    const p = plan({ text: "a lot of sets", events }, vault, { tz: "UTC" });
+    const ms = performance.now() - started;
+    expect(p.outcome).toBe("logged");
+    expect(ms).toBeLessThan(5_000);
+    // Day 4 (2026-07-05) has 500 sets of "row" in the log already, and none of the others.
+    expect(p.records[0]!.attrs).toMatchObject({ exercise: "bench press", set_index: 1 });
+    expect(p.records[5]!.attrs).toMatchObject({ exercise: "bench press", set_index: 2 });
+    expect(p.records[4]!.attrs).toMatchObject({ exercise: "row", set_index: 501 });
+    expect(p.records[19_999]!.attrs).toMatchObject({ exercise: "row", set_index: 4500 });
+    expect(new Set(p.records.map((r) => r.session))).toEqual(new Set([sessions[4]]));
+  });
+});

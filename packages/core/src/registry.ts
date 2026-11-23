@@ -2,7 +2,7 @@
 // deterministic name resolution, conflict reports and creation proposals
 // (README "Registry files", "Metric notes", "Name resolution").
 
-import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio } from "./fold.ts";
+import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio, skeleton } from "./fold.ts";
 import { metricNotePath, parseMetricNote, validateMetricProperties } from "./frontmatter.ts";
 import { isMetricId } from "./records.ts";
 import type {
@@ -627,6 +627,21 @@ export function proposeMetric(registry: Registry, input: MetricProposalInput): R
     if (owner !== undefined && owner !== def.metric)
       problems.push(perr("alias-conflict", `${field === "aliases" ? "alias" : field} ${JSON.stringify(str)} already names metric ${owner}`, field));
   }
+  if (problems.length === 0) {
+    const look = lookAlike(
+      name,
+      registry.metrics.flatMap((m) => [m.metric, m.title, ...m.aliases].map((str) => ({ str, owner: m.metric }))),
+    );
+    if (look)
+      problems.push(
+        perr(
+          "look-alike-name",
+          `${JSON.stringify(name)} looks like ${JSON.stringify(look.str)}${look.str === look.owner ? "" : ` (metric ${look.owner})`} but is not the same name; ` +
+            `if it is the same thing, send "same_as": ${JSON.stringify(look.str)}; if not, use a visibly different name`,
+          "name",
+        ),
+      );
+  }
   return problems.length > 0 ? { ok: false, problems } : { ok: true, value: def };
 }
 
@@ -681,6 +696,70 @@ export function proposeEntity(registry: Registry, input: EntityProposalInput): R
     if (owner !== undefined && fold(owner) !== fold(name))
       problems.push(perr("alias-conflict", `alias ${JSON.stringify(a)} already names entity ${JSON.stringify(owner)}`, "aliases"));
   }
+  if (problems.length === 0) {
+    const look = lookAlike(
+      name,
+      registry.entitiesOf(m.metric).flatMap((e) => [e.name, ...e.aliases].map((str) => ({ str, owner: e.name }))),
+    );
+    if (look)
+      problems.push(
+        perr(
+          "look-alike-name",
+          `${JSON.stringify(input.name.trim())} looks like the existing ${kind} ${JSON.stringify(look.str)}${fold(look.str) === fold(look.owner) ? "" : ` (an alias of ${JSON.stringify(look.owner)})`} but is not the same name; ` +
+            `if it is the same thing, send "same_as": ${JSON.stringify(look.str)}; if not, use a visibly different name`,
+          "name",
+        ),
+      );
+  }
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, value: { metric: m.metric, entity_kind: kind, name, tags, aliases } };
+}
+
+/**
+ * The first existing string whose skeleton equals the skeleton of `name` while its folded form
+ * differs (a name that only LOOKS like an existing one), else undefined. Used only by the
+ * creation proposals.
+ */
+function lookAlike(name: string, existing: readonly { str: string; owner: string }[]): { str: string; owner: string } | undefined {
+  const sk = skeleton(name);
+  if (sk === "") return undefined;
+  const f = fold(name);
+  return existing.find((e) => fold(e.str) !== f && skeleton(e.str) === sk);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ids of records a new record must sort after
+
+/**
+ * Ids of every `alias` and `alias-removed` record for the same alias and target as `a` (alias
+ * and entity name compared folded). A new `alias` record is in effect only when its id is greater
+ * than all of them.
+ */
+export function aliasRecordIds(
+  records: readonly Located<RegistryRecord>[],
+  a: { alias: string; metric: string; entity_kind?: string | undefined; name?: string | undefined },
+): string[] {
+  const key = (r: { alias: string; metric: string; entity_kind?: string | undefined; name?: string | undefined }) =>
+    `${r.metric}\u0000${r.entity_kind ?? ""}\u0000${r.name === undefined ? "" : fold(r.name)}\u0000${fold(r.alias)}`;
+  const k = key(a);
+  const out: string[] = [];
+  for (const l of records) {
+    const r = l.record;
+    if ((r.kind === "alias" || r.kind === "alias-removed") && key(r) === k) out.push(r.id);
+  }
+  return out;
+}
+
+/**
+ * Ids of every `entity` declaration of the same entity (metric, kind, name folded). A new
+ * declaration wins only when its id is greater than all of them.
+ */
+export function entityRecordIds(records: readonly Located<RegistryRecord>[], e: { metric: string; entity_kind: string; name: string }): string[] {
+  const k = entityKey(e.metric, e.entity_kind, e.name);
+  const out: string[] = [];
+  for (const l of records) {
+    const r = l.record;
+    if (r.kind === "entity" && entityKey(r.metric, r.entity_kind, r.name) === k) out.push(r.id);
+  }
+  return out;
 }
