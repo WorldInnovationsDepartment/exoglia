@@ -388,6 +388,19 @@ times when the remote moved. Never `--autostash`, never `stash`. On a conflict i
 or merge, keeps its commit local and reports. No upstream, no network or `--no-sync` /
 `EXO_NO_SYNC=1` means "commit only".
 
+One case needs plumbing. `git merge` refuses every real merge while the index holds staged changes,
+even for unrelated paths. When that happens exo merges without touching the user's index or files:
+`git merge-tree --write-tree` computes the result (a conflict changes nothing), `git commit-tree`
+records the merge commit, `git read-tree -m -u` moves index and work tree with checkout semantics
+(local edits to paths the merge does not touch are kept; overlapping ones make it refuse before
+changing anything), and `git update-ref` moves the branch. This needs git 2.38 or later; on an
+older git the commit simply stays local.
+
+Outcomes are reported as one line: `Synced.`, `Nothing to commit.`, or
+`Stored locally; push pending (<reason>).` with reason one of `no-sync`, `no-upstream`, `offline`,
+`conflict`, `dirty-overlap`, `push-rejected`, `commit-rejected`, `operation-in-progress`,
+`integrate-failed`.
+
 ## Environment
 
 | setting | meaning |

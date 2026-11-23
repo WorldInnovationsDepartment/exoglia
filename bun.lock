@@ -18,6 +18,7 @@
       },
       "dependencies": {
         "@exoglia/core": "workspace:*",
+        "sql.js": "1.17.0",
       },
     },
     "packages/core": {

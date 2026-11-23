@@ -7,6 +7,7 @@
     "exo": "./src/main.ts"
   },
   "dependencies": {
-    "@exoglia/core": "workspace:*"
+    "@exoglia/core": "workspace:*",
+    "sql.js": "1.17.0"
   }
 }
