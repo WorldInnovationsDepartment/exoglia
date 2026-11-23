@@ -18,6 +18,9 @@ export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$ROOT/gitconfig"
 printf '[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' >"$GIT_CONFIG_GLOBAL"
 unset GIT_DIR GIT_WORK_TREE EXO_LOCK_TIMEOUT EXO_LOCK_STALE_SECONDS
+# sync.sh buffers its output under $TMPDIR; give it a private one we can inspect.
+export TMPDIR="$ROOT/tmp"
+mkdir -p "$TMPDIR"
 
 PASSES=0
 FAILS=0
@@ -82,6 +85,9 @@ no_lock() { # no lock dir or stale tombs left in clone $1
 	[ ! -e "$gd/exo.lock.d" ] && [ -z "$(find "$gd" -maxdepth 1 -name 'exo.lock.d*' 2>/dev/null)" ]
 }
 no_rebase() { local gd; gd=$(gitdir_of "$1"); [ ! -e "$gd/rebase-merge" ] && [ ! -e "$gd/rebase-apply" ] && [ ! -e "$gd/MERGE_HEAD" ]; }
+no_tmp() { [ -z "$(find "$TMPDIR" -name 'sync.sh.*' 2>/dev/null)" ]; }
+first_is() { head -n 1 "$1" | grep -q "^$2"; }
+last_is() { tail -n 1 "$1" | grep -q "^$2"; }
 no_markers() { # no conflict markers in any tracked file of clone $1 (work tree and HEAD)
 	! G -C "$1" grep -q -e '^<<<<<<< ' -e '^>>>>>>> ' -e '^=======$' &&
 		! G -C "$1" grep -q -e '^<<<<<<< ' -e '^>>>>>>> ' -e '^=======$' HEAD
@@ -145,6 +151,10 @@ check "B received alice's change" [ -f "$B/notes/from-alice.md" ]
 check "B lock released" no_lock "$B"
 run_sync "$A"
 check "idle rerun: exit 0, nothing to commit" sh -c "[ $RC = 0 ] && grep -q 'sync: ok.*nothing to commit' '$OUT'"
+echo "no tmp" >"$A/notes/notmp.md"
+run_sync "$A" TMPDIR="$T/no-such-dir"
+check "mktemp fails (TMPDIR missing): falls back to streaming, exit 0" sh -c "[ $RC = 0 ] && grep -q '^sync: ok' '$OUT'"
+check "mktemp fails: change still pushed" remote_has notes/notmp.md
 [ "$RC" = 0 ] || show_out
 
 # ---------------------------------------------------------------------------
@@ -220,6 +230,9 @@ check "no conflict markers in tracked files" no_markers "$A"
 check "work tree clean" [ -z "$(G -C "$A" status --porcelain)" ]
 check "no 'sync: ok'" out_lacks "sync: ok"
 check "lock released" no_lock "$A"
+check "buffered output emitted on failure: start line first" first_is "$OUT" "sync: start "
+check "buffered output emitted on failure: CONFLICT line last" last_is "$OUT" "sync: CONFLICT "
+check "no temp file left" no_tmp
 [ "$RC" = 1 ] || show_out
 
 SCEN="3b conflict on retry pull"
@@ -271,6 +284,20 @@ check "'sync: LOCKED by pid <holder> (holder) since' reported" out_has "sync: LO
 check "no commit made" [ "$(G -C "$A" rev-parse HEAD)" = "$head_before" ]
 check "nothing staged (no git add ran)" G -C "$A" diff --cached --quiet
 check "holder's lock left intact" grep -q "^$HOLDER .* holder$" "$L/owner"
+check "buffered output emitted on exit 75: start line first" first_is "$OUT" "sync: start "
+check "buffered output emitted on exit 75: LOCKED line last" last_is "$OUT" "sync: LOCKED by pid "
+check "no temp file left" no_tmp
+# A TERM while waiting must still flush the buffer and leave no temp file.
+(cd "$A" && exec env EXO_LOCK_TIMEOUT=30 /bin/bash ./sync.sh) >"$T/term.out" 2>&1 &
+SP=$!
+sleep 2
+kill -TERM "$SP"
+wait "$SP"
+TRC=$?
+check "TERM while waiting: exit 143" [ "$TRC" = 143 ]
+check "TERM while waiting: buffered output flushed (start + waiting lines)" sh -c "head -n 1 '$T/term.out' | grep -q '^sync: start ' && grep -q '^sync: waiting for lock held by pid $HOLDER' '$T/term.out'"
+check "TERM while waiting: holder's lock untouched" grep -q "^$HOLDER .* holder$" "$L/owner"
+check "TERM while waiting: no temp file left" no_tmp
 kill "$HOLDER" 2>/dev/null
 wait "$HOLDER" 2>/dev/null
 rm -f "$L/owner"
@@ -409,6 +436,35 @@ check "nothing pushed" [ "$(remote_head)" = "$rb" ]
 check "no rebase in progress" no_rebase "$A"
 check "lock released" no_lock "$A"
 
+SCEN="8c tracked look-alikes are never refused"
+setup s8c
+mkdir -p "$A/Metrics/events/2026-11"
+echo "main" >"$A/notes/Main.md"
+echo "main two" >"$A/notes/Main 2.md"
+echo "main four" >"$A/notes/Main 4.md"
+printf '{"old":1}\n' >"$A/Metrics/events/2026-11/old name.jsonl"
+echo "placeholder history" >"$A/notes/.tracked.md.icloud"
+G -C "$A" add -A
+G -C "$A" commit -q -m "tracked look-alikes"
+G -C "$A" push -q 2>/dev/null
+echo "main two, edited" >"$A/notes/Main 2.md"
+printf '{"old":2}\n' >>"$A/Metrics/events/2026-11/old name.jsonl"
+rm "$A/notes/Main 4.md"
+echo "edited" >"$A/notes/.tracked.md.icloud"
+echo "new copy" >"$A/notes/Main 3.md"
+run_sync "$A"
+check "exit 0" [ "$RC" = 0 ]
+check "'sync: ok' reported" out_has "sync: ok"
+check "tracked 'notes/Main 2.md' modification pushed" sh -c "'$REAL_GIT' --git-dir='$R' show 'main:notes/Main 2.md' | grep -qx 'main two, edited'"
+check "tracked 'Metrics/.../old name.jsonl' modification pushed" sh -c "'$REAL_GIT' --git-dir='$R' show 'main:Metrics/events/2026-11/old name.jsonl' | grep -qF '{\"old\":2}'"
+check "tracked 'notes/Main 4.md' deletion pushed" sh -c "! '$REAL_GIT' --git-dir='$R' cat-file -e 'main:notes/Main 4.md' 2>/dev/null"
+check "already-tracked .icloud file modification not refused" sh -c "'$REAL_GIT' --git-dir='$R' show 'main:notes/.tracked.md.icloud' | grep -qx edited"
+check "NEW 'notes/Main 3.md' refused" grep -qxF "sync: REFUSED iCloud copy: notes/Main 3.md" "$OUT"
+check "NEW 'notes/Main 3.md' not on remote" sh -c "! '$REAL_GIT' --git-dir='$R' cat-file -e 'main:notes/Main 3.md' 2>/dev/null"
+check "only one REFUSED line" [ "$(grep -c '^sync: REFUSED' "$OUT")" = 1 ]
+check "lock released" no_lock "$A"
+[ "$RC" = 0 ] || show_out
+
 # ---------------------------------------------------------------------------
 SCEN="9 operation in progress"
 setup s9
@@ -519,9 +575,74 @@ check "final state pushed" sh -c "'$REAL_GIT' --git-dir='$R' show main:notes/s11
 check "lock released" no_lock "$A"
 
 # ---------------------------------------------------------------------------
+SCEN="13 old cron layout (log appended to tracked .sync.log)"
+setup s13
+echo "old log line" >"$A/.sync.log"
+G -C "$A" add -A
+G -C "$A" commit -q -m "track .sync.log"
+G -C "$A" push -q 2>/dev/null
+G -C "$B" pull -q --rebase 2>/dev/null
+LOG="$A/.sync.log"
+echo "first" >"$A/notes/s13.md"
+(cd / && "$A/sync.sh" >>"$LOG" 2>&1)
+RC=$?
+check "run 1: exit 0" [ "$RC" = 0 ]
+check "run 1: change pushed" remote_has notes/s13.md
+check "run 1: log has the run's start line" grep -q '^sync: start ' "$LOG"
+check "run 1: log has 'sync: ok'" grep -q '^sync: ok ' "$LOG"
+check "run 1: log has git's own output (push)" grep -q 'main -> main' "$LOG"
+check "run 1: ordering kept (old line, start, ..., ok last)" sh -c "head -n 1 '$LOG' | grep -qx 'old log line' && sed -n 2p '$LOG' | grep -q '^sync: start ' && tail -n 1 '$LOG' | grep -q '^sync: ok '"
+check "run 1: only the log is dirty afterwards" [ "$(G -C "$A" status --porcelain)" = " M .sync.log" ]
+check "run 1: no temp file left" no_tmp
+(cd "$B" && ./sync.sh) >"$OUT" 2>&1
+check "B receives the change" [ -f "$B/notes/s13.md" ]
+ok1=$(grep -c '^sync: ok ' "$LOG")
+(cd / && "$A/sync.sh" >>"$LOG" 2>&1)
+RC=$?
+check "run 2: exit 0" [ "$RC" = 0 ]
+check "run 2: committed run 1's log" sh -c "'$REAL_GIT' --git-dir='$R' show main:.sync.log | grep -q '^sync: ok '"
+check "run 2: appended its own ok line" [ "$(grep -c '^sync: ok ' "$LOG")" = $((ok1 + 1)) ]
+b_commit_push notes/bob13.md "bob moved the remote"
+echo "third" >"$A/notes/s13c.md"
+(cd / && "$A/sync.sh" >>"$LOG" 2>&1)
+RC=$?
+check "run 3 (remote moved, real rebase): exit 0" [ "$RC" = 0 ]
+check "run 3: bob's commit pulled" [ -f "$A/notes/bob13.md" ]
+check "run 3: A's change pushed" remote_has notes/s13c.md
+check "run 3: rebased onto bob's commit (linear)" sh -c "[ \"\$('$REAL_GIT' -C '$A' log -1 --format=%s HEAD~1)\" = 'bob: notes/bob13.md' ] && [ \"\$('$REAL_GIT' -C '$A' rev-list --merges --count HEAD)\" = 0 ]"
+check "run 3: log ends with 'sync: ok'" last_is "$LOG" "sync: ok "
+check "no temp file left" no_tmp
+check "lock released" no_lock "$A"
+[ "$RC" = 0 ] || tail -n 30 "$LOG" | sed 's/^/    | /'
+
+SCEN="14 terminal: output streams"
+setup s14
+L=$(lock_of "$A")
+echo "x" >"$A/notes/s14.md"
+sh -c 'mkdir "$1" && echo "$$ $(date +%s) holder" >"$1/owner"; sleep 3; rm -f "$1/owner"; rmdir "$1"' _ "$L" &
+HOLDER=$!
+while [ ! -f "$L/owner" ]; do sleep 0.1; done
+TS="$T/typescript"
+if script -V >/dev/null 2>&1 || script --version >/dev/null 2>&1; then
+	(cd "$A" && script -q -e -c "/bin/bash ./sync.sh" /dev/null </dev/null >"$TS" 2>&1) &
+else
+	(cd "$A" && script -q /dev/null /bin/bash ./sync.sh </dev/null >"$TS" 2>&1) &
+fi
+SP=$!
+sleep 1.5
+check "waiting line visible while the run is still in progress" grep -q 'sync: waiting for lock' "$TS"
+check "no temp buffer used on a terminal" no_tmp
+wait "$SP"
+wait "$HOLDER"
+check "run finished ok" grep -q 'sync: ok' "$TS"
+check "change pushed" remote_has notes/s14.md
+check "lock released" no_lock "$A"
+
+# ---------------------------------------------------------------------------
 SCEN="12 lock gone everywhere"
 leftover=$(find "$ROOT" -name 'exo.lock.d*' -prune 2>/dev/null)
 check "no exo.lock.d or stale tomb left in any test repo" [ -z "$leftover" ]
+check "no sync.sh temp buffer left in TMPDIR" no_tmp
 [ -z "$leftover" ] || echo "$leftover"
 
 echo

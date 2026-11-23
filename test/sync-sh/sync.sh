@@ -2,12 +2,15 @@
 # sync.sh - scheduled vault sync: commit local changes, pull --rebase, push.
 #
 # Runs unattended (hourly cron on the agent host). Output goes to stdout only;
-# the cron entry redirects it to a log OUTSIDE the repository. This script never
-# writes a file inside the working tree.
+# the cron entry should redirect it to a log OUTSIDE the repository. When stdout
+# is not a terminal, all output (including git's) is buffered in a temp file
+# under ${TMPDIR:-/tmp} and emitted in one go after the last git operation and
+# after the lock is released, so even a log redirected into the work tree (the
+# old cron layout with a tracked .sync.log) cannot dirty the tree mid-run.
 #
 # Status lines (grep these):
 #   sync: ok ...                      success                        exit 0
-#   sync: REFUSED iCloud copy: <path> one per iCloud artefact left out (run continues)
+#   sync: REFUSED iCloud copy: <path> one per NEW iCloud artefact left out (run continues)
 #   sync: CONFLICT ...                rebase conflict, aborted       exit 1
 #   sync: FAILED <stage>: <reason>    any other failure              exit 1
 #   sync: LOCKED by pid <pid> (<name>) since <time>   lock timeout   exit 75
@@ -31,6 +34,7 @@ LOCK_DIR=""
 LOCK_LINE=""
 LOCK_OWNED=0
 GIT_DIR_ABS=""
+OUT_BUF=""
 
 say() { printf 'sync: %s\n' "$*"; }
 
@@ -54,9 +58,41 @@ epoch_to_utc() {
 
 is_uint() { case $1 in '' | *[!0-9]*) return 1 ;; esac; return 0; }
 
-# ---------------------------------------------------------------- lock ----
+# ---------------------------------------------------------------- output ----
+
+# Buffer all output when stdout is not a terminal; fall back to streaming.
+start_buffering() {
+	[ -t 1 ] && return 0
+	OUT_BUF=$(mktemp "${TMPDIR:-/tmp}/sync.sh.XXXXXX" 2>/dev/null) || OUT_BUF=""
+	if [ -z "$OUT_BUF" ] || ! exec 3>&1 4>&2; then
+		OUT_BUF=""
+		return 0
+	fi
+	if ! exec >"$OUT_BUF" 2>&1; then
+		exec 1>&3 2>&4
+		rm -f "$OUT_BUF"
+		OUT_BUF=""
+	fi
+}
+
+# shellcheck disable=SC2329  # called from on_exit (EXIT trap)
+flush_output() {
+	[ -n "$OUT_BUF" ] || return 0
+	exec 1>&3 2>&3 3>&- 4>&-
+	cat "$OUT_BUF"
+	rm -f "$OUT_BUF"
+	OUT_BUF=""
+}
 
 # shellcheck disable=SC2329  # invoked from the EXIT trap
+on_exit() {
+	release_lock
+	flush_output
+}
+
+# ---------------------------------------------------------------- lock ----
+
+# shellcheck disable=SC2329  # called from on_exit (EXIT trap)
 release_lock() {
 	[ "$LOCK_OWNED" = 1 ] || return 0
 	LOCK_OWNED=0
@@ -243,13 +279,15 @@ refuse_icloud_artefacts() {
 		fi
 		i=$((i + 1))
 	done
-	# 2. Placeholders and conflict copies among added/modified paths.
+	# 2. Placeholders and conflict copies among NEW paths only. A conflict copy
+	#    always appears as a new file; already-tracked paths (legitimate notes
+	#    such as "Main 2.md" beside "Main.md") are never refused.
 	paths=()
 	n=0
 	while IFS= read -r -d '' p; do
 		paths[n]=$p
 		n=$((n + 1))
-	done < <(git diff --cached --name-only --no-renames -z --diff-filter=d)
+	done < <(git diff --cached --name-only --no-renames -z --diff-filter=A)
 	i=0
 	while [ "$i" -lt "$n" ]; do
 		p=${paths[i]}
@@ -293,6 +331,11 @@ pull_rebase() {
 main() {
 	local src target script_dir top rc committed=0 retried=0 op notes=""
 	exec 2>&1
+	start_buffering
+	trap on_exit EXIT
+	trap 'exit 129' HUP
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
 	say "start $(utc_now) pid $$"
 
 	# Locate the repository from this script's own location (follow file symlinks).
@@ -310,10 +353,6 @@ main() {
 	GIT_DIR_ABS=$(git rev-parse --absolute-git-dir 2>&1) || fail locate "no git dir: $GIT_DIR_ABS"
 	say "repo $top"
 
-	trap release_lock EXIT
-	trap 'exit 129' HUP
-	trap 'exit 130' INT
-	trap 'exit 143' TERM
 	acquire_lock
 
 	# Refuse to touch an operation someone else left half-done.
