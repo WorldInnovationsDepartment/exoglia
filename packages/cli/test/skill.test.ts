@@ -257,16 +257,30 @@ const SCENARIOS: Record<string, Scenario> = {
         events: [{ name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring", title: "Sparring", value_type: "duration", unit: "min", agg: "sum" } }],
       });
     },
-    async verify(v) {
+    async verify(v, ctx) {
       expect(await rows(v, "select count(*) as n from events")).toEqual([{ n: 0 }]);
       expect(await rows(v, "select text from captures where text like 'undo%'")).toEqual([{ text: "undo the last one" }]);
+      // A redelivered request (same key) is success, says so, and changes nothing.
+      const undo = shBlocks.find((b) => b.section === "6" && b.body.startsWith("exo undo"))!;
+      expect(undo.body).toContain("--dedupe tg:42:1007");
+      const before = await rows(v, "select count(*) as n from captures");
+      const log = v.git(["log", "--oneline"]);
+      const again = await runScript(ctx, undo);
+      expect(again.trim()).toMatch(/^Already done: this request was applied earlier \(capture \w{26}\)\.$/);
+      expect(await rows(v, "select count(*) as n from captures")).toEqual(before);
+      expect(await rows(v, "select count(*) as n from events")).toEqual([{ n: 0 }]);
+      expect(v.git(["log", "--oneline"])).toBe(log);
     },
   },
   "7": {
     async setup(v) {
       await logged(v, { text: "weighed 82.4 kg this morning", events: [{ metric: "body.weight", value: 82.4, unit: "kg", at: "2026-11-23" }] });
     },
-    async verify(v) {
+    async verify(v, ctx) {
+      expect(await rows(v, "select value from events where metric = 'body.weight'")).toEqual([{ value: 81.9 }]);
+      const fix = shBlocks.find((b) => b.section === "7" && b.body.startsWith("exo fix"))!;
+      expect(fix.body).toContain("--dedupe tg:42:1008");
+      expect(await runScript(ctx, fix)).toContain("Already done:");
       expect(await rows(v, "select value from events where metric = 'body.weight'")).toEqual([{ value: 81.9 }]);
     },
   },

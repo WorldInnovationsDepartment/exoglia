@@ -38,6 +38,7 @@ Do not repair the vault or git yourself.
 2. One message is one batch with the verbatim `text`. The raw words are the audit trail, and
    splitting a message breaks undo (which works per batch). Telegram batches carry
    `"dedupe": "tg:<chat_id>:<message_id>"` so a re-delivered message is not logged twice. Terminal sessions have no message id: omit `dedupe`.
+   `exo undo` and `exo fix` need it too (see the flow): a redelivered "undo last" would otherwise remove a second, unrelated entry.
 3. Pass `at` whenever the user states or implies when it happened. Without it the event gets the
    time of sending, and a Saturday workout would land on Monday.
 4. When the tool answers `pending`, ask the user once, in the same conversation, and run
@@ -52,8 +53,8 @@ Do not repair the vault or git yourself.
 
 1. Does it report something done or measured (sets, minutes, meal, weight, an activity)? Build one batch and `exo log`.
 2. Does it correct an earlier entry ("not 82.4 but 81.9", "that was 8 reps")? Find the event id
-   with `exo query`, then `exo fix`.
-3. Does it cancel ("undo", "undo", "delete that")? `exo undo`.
+   with `exo query`, then `exo fix`. On Telegram pass `--text` and `--dedupe` (below).
+3. Does it cancel ("undo", "undo", "delete that")? `exo undo`; on Telegram always `--text "<the message>" --dedupe tg:<chat_id>:<message_id>` (the id of the message that asked), in the terminal `--text` only.
 4. Is it a question about data or goals? `exo status` or `exo query`.
 5. Mixed (a log plus a question)? Log first, then answer, so the answer includes the new entry.
 6. Anything else: this skill does not apply.
@@ -77,13 +78,13 @@ Each line of a `pending` question list is one of these:
   - "no, it is new": resend the same batch with `"create": true` on the event (a new metric also needs `suggest`, below). The tool now proposes creating it; ask once more ("create it?") and on yes `exo confirm <proposal-id>`.
 - `"X" → same as "Y"? (…)`: your own `same_as`. Yes: `exo confirm <proposal-id>`.
 
-A resent batch replaces the parked proposal and gets a new id: use the newest. Never retry a `pending` batch under a
+A resent batch replaces the parked proposal and gets a new id: use the newest. Resending and confirming are safe in any order: if the names resolve meanwhile, the resent batch is logged and the proposal disappears, and `exo confirm` on an already logged batch answers `Already logged…` (exit 0). Treat `Already logged` and `Already done: this request was applied earlier` (a redelivered undo or fix, exit 0) as success: say it was already applied; never retry or report an error. Never retry a `pending` batch under a
 different invented name or metric to get past the question. For a long dictation you are unsure about, `exo log --dry-run` checks everything and writes nothing.
 
 Also:
 
-- Last line `Stored locally; push pending (<reason>).`: the entry IS stored. Relay the summary as usual; mention that syncing is pending only if the user asks or it keeps happening.
-- `exo log` refuses to write (exit 2) in the middle of a merge or rebase or on a detached HEAD. Relay its message.
+- Last line `Stored locally; push pending (<reason>).`: the entry IS stored. Relay the summary as usual; mention pending sync only if the user asks or it keeps happening. With `(commit-rejected)` it could not be committed: relay the summary, tell the user once that the vault needs attention, quote the reason from stderr, and do not repair files or git.
+- `exo log` refuses to write (exit 2) in the middle of a merge or rebase or on a detached HEAD, and `exo` refuses a path with no `Metrics/` folder (`not-a-vault`, usually the wrong directory). Relay the message.
 - `exo query` has a 10 s time limit and an output limit. When it fails on one, narrow the query (a date filter, an aggregate) instead of retrying it unchanged.
 
 ## Filling the batch
@@ -111,7 +112,7 @@ Unknown fields are rejected: send only the fields named here. Standard input mus
   `attrs.exercise`; do not silently translate. If you believe it equals a known name, add `"same_as": "<that name>"` to the event: the tool turns it
   into one question, and after the yes and `exo confirm` the alias is learned for good. A close spelling needs no `same_as`: the tool finds it and asks.
   An exercise matching nothing is new: send as said (optionally `"suggest": {"tags": ["chest", "push"]}`); a book or food item seen for the first time also asks once.
-- `create: true` only answers "no, it is new" to a did-you-mean question. Never send it on a first attempt, and never together with `same_as`.
+- `create: true` only answers "no, it is new" to a did-you-mean question. Never send it on a first attempt, and never together with `same_as`. If the name only looks like an existing one (a Cyrillic letter for a Latin one, a hyphen for a space, trailing punctuation), the tool refuses and names the entry: resend with `same_as`, or ask the user if it truly is something else.
 - `at`, between 2000-01-01 and two days after now. Omit it when the user gave no time and none is implied ("did 60 min boxing"): it then means now; never invent a time.
   - A day word with no clock time ("yesterday", "on Saturday", "this morning"): date only, `"2026-11-21"` (the tool takes noon local).
   - A clock time ("yesterday at 20:00"): local `"2026-11-22T20:00"` in `tz`.
@@ -278,10 +279,10 @@ exo confirm <proposal-id>
 
 ### 6. Undo (Telegram, Ukrainian)
 
-User: "undo the last one". Pass their words so the undo is itself recorded:
+User (chat 42, message 1007): "undo the last one". Pass their words and the message key, so the undo is recorded and a redelivery cannot undo a second entry:
 
 ```sh
-exo undo last --text "undo the last one"
+exo undo last --text "undo the last one" --dedupe tg:42:1007
 ```
 
 ```text
@@ -291,18 +292,18 @@ sport.sparring · 2026-11-23
 Synced.
 ```
 
-Relay what the tool says it removed. To undo an older entry, use the capture id from that entry's `Undo:` line instead of `last`.
+Relay what it removed. A redelivery prints `Already done: this request was applied earlier (capture <id>).` (exit 0): success, say it was already undone. To undo an older entry use the capture id from its `Undo:` line instead of `last`; in the terminal omit `--dedupe`.
 
 ### 7. Correct one value (Telegram, Ukrainian)
 
-User: "weight was 81.9, not 82.4". First find the event id (pick the row with 82.4; ask if several could match), then fix it:
+User (chat 42, message 1008): "weight was 81.9, not 82.4". First find the event id (pick the row with 82.4; ask if several could match), then fix it:
 
 ```sh
 exo query "select id, date, value from events where metric = 'body.weight' order by ts desc limit 3"
 ```
 
 ```sh
-exo fix <event-id> value=81.9 --text "weight was 81.9, not 82.4"
+exo fix <event-id> value=81.9 --text "weight was 81.9, not 82.4" --dedupe tg:42:1008
 ```
 
 ```text
@@ -311,7 +312,7 @@ Fixed event <id> · body.weight
 Synced.
 ```
 
-For a set, change an attribute: `kg=90`, `reps=8`; `at=2026-11-22` moves the day.
+For a set, change an attribute: `kg=90`, `reps=8`; `at=2026-11-22` moves the day. `--dedupe` needs `--text`.
 
 ### 8. Weekly question (Telegram, Ukrainian)
 
