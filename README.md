@@ -150,8 +150,11 @@ entity: exercise       # optional: the attrs key that names an entity (gym.set �
 | `energy` | `kcal` | required | `kcal` `kj` (also `ккал`) | 0 ≤ v ≤ 20000 |
 | `count` | free | required, integer | none, or the metric's unit | 0 ≤ v ≤ 100000 |
 | `number` | free | required | none, or the metric's unit | finite |
-| `boolean` | none | optional, defaults to 1 | none | 0 or 1 |
-| `set` | none | must be absent | — | see below |
+| `boolean` | free | optional, defaults to 1 | none | 0 or 1 |
+| `set` | free (e.g. `sets`) | must be absent | — | see below |
+
+For `duration`, `mass` and `energy` the note's `unit` must be the canonical one shown. For the other
+types `unit` is a free label (or absent) used only for display.
 
 `set` attributes: `reps` integer 1..1000 (required); `kg` number 0 < kg ≤ 500, or null/absent for
 bodyweight; `lb` is accepted on input and converted to `kg`; `set_index` integer ≥ 1 (assigned when
@@ -316,10 +319,12 @@ validates the staged content of staged files only (read from the index, not the 
 ### `exo hooks install [--force]`
 
 Writes a `pre-commit` hook into the clone's hooks directory (`git rev-parse --git-path hooks`).
-The hook runs `exo check --staged` only when files under `Metrics/` are staged; other commits pass
-untouched. It finds bun on `PATH`, then in `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and
-blocks with an install hint when metrics files are staged and bun is missing. An existing hook that
-exo did not write is left alone unless `--force`.
+The hook runs `exo check --staged` only when files under `Metrics/events/` or `Metrics/registry/`
+are staged; every other commit, including edits to metric notes, passes untouched and needs no bun.
+It finds bun on `PATH`, then in `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` (commits made
+from Obsidian do not inherit the shell's `PATH`), and blocks with an install hint when such files
+are staged and bun or `Metrics/tools/exo.js` is missing. An existing hook that exo did not write is
+left alone unless `--force`.
 
 ### `exo metrics [--json]` and `exo entities [--metric <id>] [--json]`
 
@@ -328,8 +333,32 @@ aliases.
 
 ### `exo import wetware <export.json> [--dry-run] [--no-sync]`
 
-Imports a Wetware export under writer `import-wetware` with dedupe keys `wetware:<table>:<id>`, so
-a second run appends nothing. See `design.md` (Migration Plan) for the mapping.
+Imports a Wetware export (the JSON produced by `scripts/wetware-export.sql`) under writer
+`import-wetware`: it writes `Metrics/events/<month of the run>/import-wetware.jsonl` and
+`Metrics/registry/import-wetware.jsonl` with `src: "import-wetware"`, whatever `exo.writer` is.
+Every event carries the dedupe key `wetware:<table>:<id>`, so a second run appends nothing.
+
+| Wetware | Becomes |
+|---|---|
+| `exercises`, modality `reps` | `entity` records under `gym.set` (`entity_kind: exercise`), canonical name = `name_key`, with tags. Skipped when an identical declaration already exists |
+| `exercises`, modality `timed`, with entries | a metric: the exercise name resolved against metric ids, titles and aliases (`boxing` → `sport.boxing`). When nothing resolves, a new note `sport.<slug>` (duration, min, sum, alias = the name). A non-ASCII name needs `--map "<name>=<metric id>"` |
+| reps entries | `gym.set` events: `attrs.exercise`, `reps`, `kg` (omitted when null), `height_cm` when present, `set_index` by id order within (date, exercise), one `session` per date |
+| timed entries | events of the mapped metric: `value` = `duration_min`, `attrs.distance_km` when present |
+| `goals` of kind `maintain` / `total_duration_min` on a timed exercise | compared with the note's `goal_week`; a mismatch is reported, an existing note is never edited; a note created by the import gets the goal |
+| other goals | listed in the summary as not imported |
+| `body_weight_entries` | `body.weight` events, `value` = `weight_kg` |
+| `diary_entries` | `food.meal` events: `value` = `kcal`; `attrs`: `description`, `meal` (the label, when present), `quantity_g` (when present), `protein_g`, `fat_g`, `carbs_g`, `source_type` |
+
+Time fields. Wetware pinned `entry_date` to the UTC day, so imported events carry `tz: "UTC"` and
+`date` = `entry_date`, which keeps the invariant `date == localDate(ts, tz)` true for every row.
+`ts` = `created_at` when its UTC date equals `entry_date`, otherwise 12:00 Europe/Kyiv on
+`entry_date`. `recorded_at` = `created_at`. Body weights use their `recorded_at` for both.
+
+Ids are minted in Wetware id order, so events that share a `ts` keep their original order. One
+`capture` record describes the run (`text`: the export's file name, export time and row counts) and
+every imported event references it, so `exo undo <capture>` can take a whole import back. A run that
+appends nothing writes no capture. `--dry-run` prints the counts per metric, the entities and notes
+it would create, the goal comparison and everything it would skip, and writes nothing.
 
 ## Locking and sync
 
