@@ -2,7 +2,7 @@
 // deterministic name resolution, conflict reports and creation proposals
 // (README "Registry files", "Metric notes", "Name resolution").
 
-import { canonicalEntityName, compareRatio, fold, meetsCloseThreshold, type Ratio, similarityRatio } from "./fold.ts";
+import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio } from "./fold.ts";
 import { metricNotePath, parseMetricNote, validateMetricProperties } from "./frontmatter.ts";
 import { isMetricId } from "./records.ts";
 import type {
@@ -51,7 +51,11 @@ export type LearnedAlias = {
 export type NameCandidate<T> = { target: T; score: number; matched: string };
 
 export type NameResolution<T> =
-  /** The folded name equals a folded id, name, title or alias of exactly one target. */
+  /**
+   * The folded name equals a folded id, name, title or alias of exactly one target at the best
+   * rank, or of several of which exactly one has a learned alias in effect for that very name
+   * (the user's confirmed answer wins).
+   */
   | { kind: "exact"; target: T; matched: string }
   /**
    * A question: `best` is the candidate to ask about, `others` the remaining candidates at or above
@@ -103,9 +107,10 @@ const TIER_TITLE = 1;
 const TIER_ALIAS = 2;
 const TIER_LEARNED = 3;
 
-type Origin = { file: string; line?: number; what: string };
+type Origin = { file: string; line?: number; what: string; /** learned alias record id */ id?: string };
 type CandString = { text: string; folded: string; tier: number; origin: Origin };
-type Target<T> = { value: T; canonical: string; strings: CandString[] };
+/** `learned`: folded learned alias -> the alias text and the id of the record in effect. */
+type Target<T> = { value: T; canonical: string; strings: CandString[]; learned: Map<string, { text: string; id: string }> };
 
 type EntityGroup = {
   key: string;
@@ -146,6 +151,10 @@ function sortedSet(xs: readonly string[]): string {
 function addString(t: Target<unknown>, text: string, tier: number, origin: Origin): void {
   const folded = fold(text);
   if (folded === "") return;
+  if (tier === TIER_LEARNED && origin.id !== undefined) {
+    const prev = t.learned.get(folded);
+    if (!prev || prev.id < origin.id) t.learned.set(folded, { text, id: origin.id });
+  }
   const existing = t.strings.find((s) => s.folded === folded);
   if (existing) {
     if (tier < existing.tier) Object.assign(existing, { text, tier, origin });
@@ -182,6 +191,12 @@ function resolveIn<T>(targets: readonly Target<T>[], name: string): NameResoluti
     const best = exact.filter((e) => e.s.tier === top).sort((a, b) => cmp(a.t.canonical, b.t.canonical));
     const first = best[0];
     if (best.length === 1 && first) return { kind: "exact", target: first.t.value, matched: first.s.text };
+    // Several targets at the best rank: an answer the user confirmed before (a learned alias in
+    // effect for exactly this name) decides, when exactly one of the matching targets has one.
+    const taught = exact.filter((e) => e.t.learned.has(q));
+    const only = taught.length === 1 ? taught[0] : undefined;
+    const l = only?.t.learned.get(q);
+    if (only && l) return { kind: "exact", target: only.t.value, matched: l.text };
     const all = exact
       .sort((a, b) => a.s.tier - b.s.tier || cmp(a.t.canonical, b.t.canonical))
       .map((e) => ({ target: e.t.value, score: 1, matched: e.s.text }));
@@ -407,11 +422,11 @@ export function buildRegistry(input: RegistryInput): Registry {
     const ls = metricLearned.get(id) ?? [];
     const merged: MetricDef = { ...d, aliases: mergeAliases(d.aliases, ls.map((l) => l.alias)), tags: [...d.tags] };
     metrics.push(merged);
-    const t: Target<MetricDef> = { value: merged, canonical: id, strings: [] };
+    const t: Target<MetricDef> = { value: merged, canonical: id, strings: [], learned: new Map() };
     addString(t, id, TIER_ID, { file: d.path, what: "metric id" });
     addString(t, d.title, TIER_TITLE, { file: d.path, what: "title" });
     for (const a of d.aliases) addString(t, a, TIER_ALIAS, { file: d.path, what: `alias ${JSON.stringify(a)}` });
-    for (const l of ls) addString(t, l.alias, TIER_LEARNED, { file: l.file, line: l.line, what: `learned alias ${JSON.stringify(l.alias)}` });
+    for (const l of ls) addString(t, l.alias, TIER_LEARNED, { file: l.file, line: l.line, what: `learned alias ${JSON.stringify(l.alias)}`, id: l.id });
     metricTargets.push(t);
   }
   reportConflicts("metric", metricTargets, problems);
@@ -436,10 +451,10 @@ export function buildRegistry(input: RegistryInput): Registry {
     };
     entities.push(def);
     entityByKey.set(g.key, { def, group: g });
-    const t: Target<EntityDef> = { value: def, canonical: `${def.name}\u0000${def.kind}`, strings: [] };
+    const t: Target<EntityDef> = { value: def, canonical: `${def.name}\u0000${def.kind}`, strings: [], learned: new Map() };
     addString(t, def.name, TIER_ID, { file: w.file, line: w.line, what: "entity name" });
     for (const a of w.record.aliases) addString(t, a, TIER_ALIAS, { file: w.file, line: w.line, what: `alias ${JSON.stringify(a)}` });
-    for (const l of g.learned) addString(t, l.alias, TIER_LEARNED, { file: l.file, line: l.line, what: `learned alias ${JSON.stringify(l.alias)}` });
+    for (const l of g.learned) addString(t, l.alias, TIER_LEARNED, { file: l.file, line: l.line, what: `learned alias ${JSON.stringify(l.alias)}`, id: l.id });
     entityTargets.set(g.metric, [...(entityTargets.get(g.metric) ?? []), t]);
   }
   for (const [metric, targets] of [...entityTargets].sort((a, b) => cmp(a[0], b[0])))
@@ -531,6 +546,8 @@ export function proposeMetric(registry: Registry, input: MetricProposalInput): R
   const s = input.suggest ?? {};
   const name = input.name.trim();
   if (fold(name) === "") return { ok: false, problems: [perr("bad-name", "the name to create a metric for is empty", "name")] };
+  if (!hasLetterOrDigit(name))
+    return { ok: false, problems: [perr("bad-name", `the name ${JSON.stringify(name)} has no letter or digit`, "name")] };
 
   let id = s.metric;
   if (id === undefined) {
@@ -635,6 +652,7 @@ export function proposeEntity(registry: Registry, input: EntityProposalInput): R
     };
   const name = canonicalEntityName(input.name);
   if (fold(name) === "") return { ok: false, problems: [perr("bad-name", "the entity name is empty", "name")] };
+  if (!hasLetterOrDigit(name)) return { ok: false, problems: [perr("bad-name", `the entity name ${JSON.stringify(name)} has no letter or digit`, "name")] };
 
   const tags = [...new Set((input.suggest?.tags ?? []).map((t) => t.trim()).filter((t) => t !== ""))];
   const aliases = mergeAliases((input.suggest?.aliases ?? []).map((a) => a.trim()), [], [name]);

@@ -11,6 +11,7 @@ import {
   buildEvent,
   buildRegistry,
   fold,
+  hasLetterOrDigit,
   isMetricId,
   isPlainObject,
   isValidTimeZone,
@@ -26,6 +27,7 @@ import {
   type Located,
   type MetricDef,
   type MetricSuggestion,
+  type NameResolution,
   type Problem,
   type Registry,
   type RegistryRecord,
@@ -55,6 +57,12 @@ export interface BatchEvent {
   attrs?: Record<string, unknown>;
   at?: string;
   same_as?: string;
+  /**
+   * `true`: every name in this event that does not resolve exactly (the metric name or id, the
+   * entity) is something new: it is not compared with look-alikes but proposed for creation, to
+   * be confirmed with `exo confirm` like any creation. No effect on names that resolve exactly.
+   */
+  create?: boolean;
   suggest?: Suggest;
 }
 
@@ -74,7 +82,7 @@ export interface BatchError {
 }
 
 const BATCH_FIELDS = ["text", "dedupe", "tz", "events"];
-const EVENT_FIELDS = ["metric", "name", "value", "unit", "attrs", "at", "same_as", "suggest"];
+const EVENT_FIELDS = ["metric", "name", "value", "unit", "attrs", "at", "same_as", "create", "suggest"];
 const SUGGEST_STRING_FIELDS = ["metric", "title", "value_type", "unit", "agg", "entity"];
 const SUGGEST_LIST_FIELDS = ["aliases", "tags"];
 
@@ -93,6 +101,28 @@ function typeName(v: unknown): string {
   if (typeof v === "string") return `a string (${JSON.stringify(v)})`;
   return `${typeof v} ${String(v)}`;
 }
+
+/**
+ * The zone name with the capitalisation of the runtime's zone database when `tz` differs from a
+ * known name only by letter case (`europe/kyiv` -> `Europe/Kyiv`); otherwise `tz` unchanged. Never
+ * replaces one zone name with another (`Europe/Kyiv` stays, `Europe/Kiev` stays).
+ */
+export function canonicalZoneCase(tz: string): string {
+  const lower = tz.toLowerCase();
+  try {
+    const r = new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;
+    if (r === tz) return tz;
+    if (r.toLowerCase() === lower) return r;
+  } catch {
+    return tz;
+  }
+  const names = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  return names.find((z) => z.toLowerCase() === lower) ?? tz;
+}
+
+/** Earliest accepted `at` (2000-01-01T00:00:00Z) and how far past now an `at` may be (2 days). */
+export const AT_MIN = "2000-01-01T00:00:00.000Z";
+export const AT_MAX_AHEAD_MS = 2 * 24 * 60 * 60 * 1000;
 
 /** Parses stdin text as a batch. Invalid JSON is an error like any other. */
 export type ParseResult =
@@ -148,7 +178,7 @@ export function parseBatch(raw: unknown): ParseResult {
   if (raw.tz !== undefined && raw.tz !== null) {
     if (typeof raw.tz !== "string" || !isValidTimeZone(raw.tz))
       errors.push(berr(null, "tz", "bad-timezone", `"tz" must be an IANA time zone such as "Europe/Kyiv", got ${typeName(raw.tz)}`));
-    else batch.tz = raw.tz;
+    else batch.tz = canonicalZoneCase(raw.tz);
   }
 
   if (raw.events === undefined || raw.events === null) errors.push(berr(null, "events", "missing-field", `"events" is required: a non-empty array`));
@@ -197,6 +227,15 @@ function parseEvent(e: unknown, n: number, errors: BatchError[]): BatchEvent | u
   if (hasMetric && hasName) errors.push(berr(n, "metric", "metric-and-name", `${p}give either "metric" or "name", not both`));
   if (!hasMetric && !hasName) errors.push(berr(n, "metric", "no-metric", `${p}"metric" (a metric id) or "name" (free-form) is required`));
 
+  if (e.create !== undefined && e.create !== null) {
+    if (typeof e.create !== "boolean") errors.push(berr(n, "create", "bad-type", `${p}"create" must be true or false, got ${typeName(e.create)}`));
+    else {
+      ev.create = e.create;
+      if (e.create && e.same_as !== undefined && e.same_as !== null)
+        errors.push(berr(n, "create", "create-and-same-as", `${p}give either "create" (the name is new) or "same_as" (the name means an existing one), not both`));
+    }
+  }
+
   if (e.value !== undefined && e.value !== null) ev.value = e.value;
   if (e.attrs !== undefined) {
     if (!isPlainObject(e.attrs)) errors.push(berr(n, "attrs", "bad-type", `${p}"attrs" must be a JSON object, got ${typeName(e.attrs)}`));
@@ -242,6 +281,11 @@ export type AliasDecision = {
   /** Present when the alias targets an entity. */
   entity_kind?: string;
   name?: string;
+  /**
+   * Present when the name matches several metrics or entities exactly (an alias conflict): every
+   * one of them (metric ids, or entity names), the one asked about among them.
+   */
+  candidates?: string[];
 };
 
 export type CreateMetricDecision = {
@@ -365,7 +409,7 @@ export function validateEventFields(
   }
   if (input.at === undefined && input.ts === undefined) errors.push(berr(null, "at", "missing-field", "the event needs `at` or `ts`"));
   const at = input.at ?? input.ts;
-  const m = measureAndTime(def, { value: input.value, unit: input.unit, attrs }, at, input.tz, () => Date.now());
+  const m = measureAndTime(def, { value: input.value, unit: input.unit, attrs }, at, input.tz, () => Date.now(), null, input.at === undefined ? undefined : Date.now());
   errors.push(...m.errors);
   if (errors.length > 0 || !m.value) return { ok: false, errors };
   return { ok: true, value: { metric: def.metric, ...m.value } };
@@ -382,12 +426,24 @@ function measureAndTime(
   tz: string,
   nowMs: () => number,
   event: number | null = null,
+  /** When given (and `at` is), `at` must lie in [AT_MIN, windowNowMs + 2 days]. */
+  windowNowMs?: number,
 ): { errors: BatchError[]; value?: Omit<EventFields, "metric"> } {
   const errors: BatchError[] = [];
   const meas = normalizeMeasurement(def, m);
   if (!meas.ok) errors.push(...meas.problems.map((p) => problemToError(p, event)));
   const ts = resolveAt(at, tz, nowMs);
   if (!ts.ok) errors.push(...ts.problems.map((p) => problemToError(p, event)));
+  if (ts.ok && at !== undefined && windowNowMs !== undefined) {
+    const ms = Date.parse(ts.value);
+    const max = windowNowMs + AT_MAX_AHEAD_MS;
+    if (ms < Date.parse(AT_MIN) || ms > max) {
+      errors.push(
+        berr(event, "at", "at-out-of-range", `${event === null ? "" : evPrefix(event)}at ${JSON.stringify(at)} (${ts.value}) is outside the accepted window: from ${AT_MIN} to two days after now (${new Date(max).toISOString()})`),
+      );
+      return { errors };
+    }
+  }
   if (!meas.ok || !ts.ok) return { errors };
   const out: Omit<EventFields, "metric"> = { attrs: meas.value.attrs, ts: ts.value, tz, date: localDate(ts.value, tz) };
   if (meas.value.value !== null) out.value = meas.value.value;
@@ -488,7 +544,7 @@ export function planBatch(input: PlanInput): BatchPlan {
   const reg = vault.registry;
   const errors: BatchError[] = [];
   const decisions = new Decisions();
-  const tz = batch.tz ?? input.defaultTz;
+  const tz = canonicalZoneCase(batch.tz ?? input.defaultTz);
   const eventNowMs = (input.eventNow ?? input.now).getTime();
   const defs = new Map<string, MetricDef>();
   const skipped: number[] = [];
@@ -519,26 +575,22 @@ export function planBatch(input: PlanInput): BatchPlan {
   function resolveMetricStep(w: Work): void {
     const { ev, index } = w;
     const p = evPrefix(index);
+    // A declared id is used as is; any other value in `metric` is resolved like a `name`, so a
+    // typo in an id asks instead of proposing a new metric.
+    const byId = ev.metric !== undefined;
     if (ev.metric !== undefined) {
       const d = reg.metric(ev.metric);
       if (d) {
         w.def = d;
         return;
       }
-      if (!isMetricId(ev.metric) && ev.suggest === undefined) {
-        errors.push(
-          berr(index, "metric", "unknown-metric", `${p}metric ${JSON.stringify(ev.metric)} is not declared and is not a valid metric id; use a declared id (exo metrics) or "name" to resolve a free-form name`),
-        );
-        return;
-      }
-      if (ev.suggest?.metric !== undefined && ev.suggest.metric !== ev.metric) {
-        errors.push(berr(index, "suggest.metric", "suggest-mismatch", `${p}"metric" is ${ev.metric} but "suggest.metric" is ${ev.suggest.metric}`));
-        return;
-      }
-      proposeMetricFor(w, ev.suggest?.title ?? lastSegment(ev.metric), { ...metricSuggest(ev.suggest), metric: ev.metric });
+    }
+    const field = byId ? "metric" : "name";
+    const name = ev.metric ?? ev.name ?? "";
+    if (!hasLetterOrDigit(name)) {
+      errors.push(berr(index, field, "bad-name", `${p}${field} ${JSON.stringify(name)} has no letter or digit`));
       return;
     }
-    const name = ev.name ?? "";
     const r = reg.resolveMetric(name);
     if (r.kind === "exact") {
       w.def = r.target;
@@ -552,12 +604,32 @@ export function planBatch(input: PlanInput): BatchPlan {
         return;
       }
       w.def = s.target;
-      addDecision(w, { kind: "alias", events: [index], reason: "same_as", alias: name.trim(), metric: s.target.metric }, [aliasSubjectMetric(name)], `alias:${s.target.metric}`);
+      const d: AliasDecision = { kind: "alias", events: [index], reason: "same_as", alias: name.trim(), metric: s.target.metric };
+      const cands = ambiguousCandidates(r, (m) => m.metric);
+      if (cands?.includes(s.target.metric)) d.candidates = cands;
+      addDecision(w, d, [aliasSubjectMetric(name)], `alias:${s.target.metric}`);
       return;
     }
-    if (r.kind === "close") {
+    if (r.kind === "close" && !ev.create) {
       w.def = r.best.target;
-      addDecision(w, { kind: "alias", events: [index], reason: "close", alias: name.trim(), metric: r.best.target.metric }, [aliasSubjectMetric(name)], `alias:${r.best.target.metric}`);
+      const d: AliasDecision = { kind: "alias", events: [index], reason: "close", alias: name.trim(), metric: r.best.target.metric };
+      const cands = ambiguousCandidates(r, (m) => m.metric);
+      if (cands) d.candidates = cands;
+      addDecision(w, d, [aliasSubjectMetric(name)], `alias:${r.best.target.metric}`);
+      return;
+    }
+    if (ev.metric !== undefined) {
+      if (!isMetricId(ev.metric) && ev.suggest === undefined) {
+        errors.push(
+          berr(index, "metric", "unknown-metric", `${p}metric ${JSON.stringify(ev.metric)} is not declared and is not a valid metric id; use a declared id (exo metrics) or "name" to resolve a free-form name`),
+        );
+        return;
+      }
+      if (ev.suggest?.metric !== undefined && ev.suggest.metric !== ev.metric) {
+        errors.push(berr(index, "suggest.metric", "suggest-mismatch", `${p}"metric" is ${ev.metric} but "suggest.metric" is ${ev.suggest.metric}`));
+        return;
+      }
+      proposeMetricFor(w, ev.suggest?.title ?? lastSegment(ev.metric), { ...metricSuggest(ev.suggest), metric: ev.metric });
       return;
     }
     proposeMetricFor(w, name, metricSuggest(ev.suggest));
@@ -611,8 +683,13 @@ export function planBatch(input: PlanInput): BatchPlan {
         errors.push(berr(index, field, "bad-type", `${p}${field} must be a non-empty string (the ${kind} name), got ${typeName(raw)}`));
         continue;
       }
+      if (!hasLetterOrDigit(raw)) {
+        errors.push(berr(index, field, "bad-name", `${p}${field} ${JSON.stringify(raw)} has no letter or digit`));
+        continue;
+      }
       const r = entityReg.resolveEntity(def.metric, raw, kind);
       const subject = aliasSubjectEntity(def.metric, kind, raw);
+      const cands = ambiguousCandidates(r, (e) => e.name);
       if (r.kind === "exact") {
         attrs[kind] = r.target.name;
       } else if (ev.same_as !== undefined && !w.sameAsUsed) {
@@ -625,20 +702,14 @@ export function planBatch(input: PlanInput): BatchPlan {
           continue;
         }
         attrs[kind] = s.target.name;
-        addDecision(
-          w,
-          { kind: "alias", events: [index], reason: "same_as", alias: raw.trim(), metric: def.metric, entity_kind: kind, name: s.target.name },
-          [subject],
-          `alias:${fold(s.target.name)}`,
-        );
-      } else if (r.kind === "close") {
+        const d: AliasDecision = { kind: "alias", events: [index], reason: "same_as", alias: raw.trim(), metric: def.metric, entity_kind: kind, name: s.target.name };
+        if (cands?.some((c) => fold(c) === fold(s.target.name))) d.candidates = cands;
+        addDecision(w, d, [subject], `alias:${fold(s.target.name)}`);
+      } else if (r.kind === "close" && !ev.create) {
         attrs[kind] = r.best.target.name;
-        addDecision(
-          w,
-          { kind: "alias", events: [index], reason: "close", alias: raw.trim(), metric: def.metric, entity_kind: kind, name: r.best.target.name },
-          [subject],
-          `alias:${fold(r.best.target.name)}`,
-        );
+        const d: AliasDecision = { kind: "alias", events: [index], reason: "close", alias: raw.trim(), metric: def.metric, entity_kind: kind, name: r.best.target.name };
+        if (cands) d.candidates = cands;
+        addDecision(w, d, [subject], `alias:${fold(r.best.target.name)}`);
       } else {
         const s: { tags?: string[]; aliases?: string[] } = {};
         if (ev.suggest?.tags !== undefined) s.tags = ev.suggest.tags;
@@ -682,7 +753,7 @@ export function planBatch(input: PlanInput): BatchPlan {
         );
     }
 
-    const m = measureAndTime(def, { value: ev.value, unit: ev.unit, attrs }, ev.at, tz, () => eventNowMs, index);
+    const m = measureAndTime(def, { value: ev.value, unit: ev.unit, attrs }, ev.at, tz, () => eventNowMs, index, input.now.getTime());
     if (!m.value) {
       errors.push(...m.errors);
       continue;
@@ -762,6 +833,11 @@ export function planBatch(input: PlanInput): BatchPlan {
   }
   if (buildErrors.length > 0 || !cap.ok) return { ...base, outcome: "error", errors: buildErrors, events: [] };
   return { ...base, outcome: "logged", capture: cap.value, records };
+}
+
+/** The names of every candidate when a name matched several targets exactly, else undefined. */
+function ambiguousCandidates<T>(r: NameResolution<T>, key: (t: T) => string): string[] | undefined {
+  return r.kind === "close" && r.ambiguous ? [r.best, ...r.others].map((c) => key(c.target)) : undefined;
 }
 
 function metricSuggest(s: Suggest | undefined): MetricSuggestion | undefined {

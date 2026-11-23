@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canonicalEntityName, fold, levenshtein, meetsCloseThreshold, similarity, similarityRatio } from "../src/fold.ts";
+import { canonicalEntityName, fold, hasLetterOrDigit, levenshtein, meetsCloseThreshold, similarity, similarityRatio } from "../src/fold.ts";
 
 describe("fold", () => {
   test("lower-cases Latin and Cyrillic", () => {
@@ -79,5 +79,12 @@ describe("similarity", () => {
     expect(meetsCloseThreshold(below)).toBe(false);
     // 8/10 is also exactly at the threshold (no float drift)
     expect(meetsCloseThreshold(similarityRatio("abcdefghij", "abcdefghxy"))).toBe(true);
+  });
+});
+
+describe("hasLetterOrDigit", () => {
+  test("letters or digits of any script count; punctuation and spaces do not", () => {
+    for (const s of ["a", "Бокс", "5x5", "١", "ї"]) expect(hasLetterOrDigit(s)).toBe(true);
+    for (const s of ["!!!", "", "  ", "-–—", "...", "🏋️"]) expect(hasLetterOrDigit(s)).toBe(false);
   });
 });

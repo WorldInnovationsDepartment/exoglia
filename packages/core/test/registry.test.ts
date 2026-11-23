@@ -440,3 +440,51 @@ describe("created records", () => {
     expect(reg.problems).toEqual([]);
   });
 });
+
+describe("an ambiguous name and the user's answer", () => {
+  const PRESSES = [entity(100, "bench press", { aliases: ["press"] }), entity(101, "overhead press", { aliases: ["press"] })];
+  const OHP = { metric: "gym.set", entity_kind: "exercise", name: "overhead press" };
+
+  test("two declared aliases: the name is ambiguous", () => {
+    const r = build(PRESSES).resolveEntity("gym.set", "press", "exercise");
+    expect(r.kind === "close" && r.ambiguous && [r.best, ...r.others].map((c) => c.target.name)).toEqual(["bench press", "overhead press"]);
+  });
+
+  test("a learned alias for exactly that name on one of the candidates resolves it exactly (what exo confirm records)", () => {
+    for (const [target, name] of [
+      [BENCH, "bench press"],
+      [OHP, "overhead press"],
+    ] as const) {
+      const reg = build([...PRESSES, alias(110, "Press", target)]);
+      const r = reg.resolveEntity("gym.set", "press", "exercise");
+      expect(r.kind === "exact" && r.target.name).toBe(name);
+      // The conflict between the declarations is still reported.
+      expect(reg.problems.map((p) => p.code)).toContain("alias-conflict");
+    }
+  });
+
+  test("learned aliases on two of the candidates, or a removed one, leave it ambiguous", () => {
+    expect(build([...PRESSES, alias(110, "press", BENCH), alias(111, "press", OHP)]).resolveEntity("gym.set", "press").kind).toBe("close");
+    expect(build([...PRESSES, alias(110, "press", BENCH), aliasRemoved(111, "press", BENCH)]).resolveEntity("gym.set", "press").kind).toBe("close");
+  });
+
+  test("the same for metrics", () => {
+    const notes = [
+      ...realNotes(),
+      { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxing]\n---\n" },
+    ];
+    expect(build([], notes).resolveMetric("boxing").kind).toBe("close");
+    const r = build([alias(120, "boxing", { metric: "sport.kickboxing" })], notes).resolveMetric("Boxing");
+    expect(r.kind === "exact" && r.target.metric).toBe("sport.kickboxing");
+  });
+});
+
+describe("names without a letter or digit", () => {
+  test("are never proposed", () => {
+    const reg = build(BASE_ENTITIES);
+    const m = proposeMetric(reg, { name: "!!!", value: 1, suggest: { metric: "misc.x" } });
+    expect(!m.ok && m.problems[0]).toMatchObject({ code: "bad-name", message: 'the name "!!!" has no letter or digit' });
+    const e = proposeEntity(reg, { metric: "gym.set", name: "!!!" });
+    expect(!e.ok && e.problems[0]).toMatchObject({ code: "bad-name", message: 'the entity name "!!!" has no letter or digit' });
+  });
+});

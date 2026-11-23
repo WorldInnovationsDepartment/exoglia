@@ -39,6 +39,11 @@ export function fold(s: string): string {
     .trim();
 }
 
+/** True when the string has at least one letter or digit (any script). A name without one is rejected. */
+export function hasLetterOrDigit(s: string): boolean {
+  return /[\p{L}\p{N}]/u.test(s);
+}
+
 /** How a new entity name is stored: NFC, lower case, single spaces, trimmed (accents kept). */
 export function canonicalEntityName(s: string): string {
   return s.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").trim();
