@@ -250,4 +250,42 @@ describe("exo query supervision in the released bundle", () => {
       message: "query output exceeded 10000000 bytes and was stopped",
     });
   }, 90_000);
+
+  test("SIGKILL of the parent: the bundle's runaway worker and its watchdog helper are gone within seconds", async () => {
+    expect(release(["--no-vault"]).code).toBe(0);
+    const bundle = join(ROOT, "dist", "exo.js");
+    const v = makeTestVault();
+    const token = `BUNDLE_ORPHAN_${process.pid}`;
+    const sql = `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT '${token}', count(*) FROM c`;
+    const ps = (needle: string) =>
+      Bun.spawnSync(["ps", "-axo", "pid=,ppid=,command="], { stdout: "pipe" })
+        .stdout.toString()
+        .split("\n")
+        .filter((l) => l.includes(needle))
+        .map((l) => /^\s*(\d+)\s+(\d+)\s+/.exec(l))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]) }));
+    const helpers = () => {
+      const out = Bun.spawnSync(["ps", "-axo", "pid=,command="], { stdout: "pipe" }).stdout.toString();
+      return out.split("\n").filter((l) => l.includes("exo-query-watchdog") && l.includes(v.root));
+    };
+    const until = async (cond: () => boolean, ms: number) => {
+      for (const t0 = Date.now(); Date.now() - t0 < ms; ) {
+        if (cond()) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return cond();
+    };
+    const parent = Bun.spawn(["bun", bundle, "--vault", v.root, "query", sql, "--timeout", "120"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    try {
+      expect(await until(() => ps(token).some((p) => p.ppid === parent.pid) && helpers().length === 1, 20_000)).toBe(true);
+      parent.kill("SIGKILL");
+      await parent.exited;
+      expect(await until(() => ps(token).length === 0, 6000)).toBe(true);
+      expect(await until(() => helpers().length === 0, 6000)).toBe(true);
+    } finally {
+      parent.kill("SIGKILL");
+      for (const p of ps(token)) process.kill(p.pid, "SIGKILL");
+    }
+  }, 60_000);
 });

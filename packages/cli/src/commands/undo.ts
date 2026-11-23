@@ -24,11 +24,47 @@ import { renderEventGroups } from "../summary.ts";
 import { applyWrite, assertWritableRepo, idsAfter, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
-const USAGE = `Usage: exo undo <capture-id|last> [--text "<user message>"] [--no-sync]`;
+const USAGE = `Usage: exo undo <capture-id|last> [--text "<user message>"] [--dedupe <key>] [--no-sync]
+
+  --dedupe <key>  needs --text; the key of the message that asked for this (tg:<chat_id>:<message_id>).
+                  A redelivered request with the same key changes nothing and says "Already done".`;
+
+/**
+ * What a capture with a given dedupe key tells a correction command (undo or fix) that is about to
+ * write a request with that key.
+ */
+export type RequestLookup = { kind: "none" } | { kind: "done"; capture: string } | { kind: "conflict"; message: string };
+
+/**
+ * Looks for an earlier request carrying `key`, from the loaded vault (call it inside the lock).
+ * A capture with that dedupe_key counts as "this request was already carried out" only when it
+ * was written by the same kind of command: records of that kind (`delete` for undo, `supersede`
+ * for fix) point back at it. A key that belongs to a logged batch (capture or event) or to the
+ * other correction command is a conflict, never silently "already done".
+ */
+export function findRequest(vault: ReturnType<typeof loadVault>, key: string, command: "undo" | "fix"): RequestLookup {
+  const log = vault.log;
+  if (!log.dedupeKeys.has(key)) return { kind: "none" };
+  const want = command === "undo" ? "delete" : "supersede";
+  const other = command === "undo" ? "supersede" : "delete";
+  for (const c of log.captures) {
+    if (c.dedupe_key !== key) continue;
+    const kinds = new Set(vault.eventRecords.flatMap((l) => ("capture" in l.record && l.record.capture === c.id ? [l.record.kind] : [])));
+    if (kinds.has(want) && !kinds.has(other)) return { kind: "done", capture: c.id };
+    const what = kinds.has("delete") ? "an exo undo request" : kinds.has("supersede") ? "an exo fix request" : "a logged batch";
+    return { kind: "conflict", message: `${command}: --dedupe ${JSON.stringify(key)} is already the dedupe key of ${what} (capture ${c.id}), not of an earlier ${command} request; use the key of the message that asked for this correction` };
+  }
+  return { kind: "conflict", message: `${command}: --dedupe ${JSON.stringify(key)} is already used by a logged entry (not an earlier ${command} request); use the key of the message that asked for this correction` };
+}
+
+export function renderAlreadyDone(capture: string): string {
+  return `Already done: this request was applied earlier (capture ${capture}).`;
+}
 
 interface Args {
   target?: string;
   text?: string;
+  dedupe?: string;
   noSync: boolean;
   help: boolean;
 }
@@ -44,11 +80,20 @@ function parseArgs(argv: string[]): Args {
       if (v === undefined) throw new UsageError(`undo: --text needs a value\n${USAGE}`);
       o.text = v;
     } else if (a.startsWith("--text=")) o.text = a.slice("--text=".length);
+    else if (a === "--dedupe") {
+      const v = argv[++i];
+      if (v === undefined) throw new UsageError(`undo: --dedupe needs a value\n${USAGE}`);
+      o.dedupe = v;
+    } else if (a.startsWith("--dedupe=")) o.dedupe = a.slice("--dedupe=".length);
     else if (a.startsWith("-")) throw new UsageError(`undo: unknown option ${JSON.stringify(a)}\n${USAGE}`);
     else if (o.target !== undefined) throw new UsageError(`undo takes one capture id or "last"\n${USAGE}`);
     else o.target = a;
   }
   if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`undo: --text must not be empty\n${USAGE}`);
+  if (o.dedupe !== undefined && o.dedupe.trim() === "") throw new UsageError(`undo: --dedupe must not be empty\n${USAGE}`);
+  if (o.dedupe !== undefined && o.text === undefined) {
+    throw new UsageError(`undo: --dedupe needs --text (the user's message); the key is stored on the capture record that --text creates\n${USAGE}`);
+  }
   return o;
 }
 
@@ -77,10 +122,16 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
 
   const out = await withLock(
     ctx,
-    async (): Promise<{ capture: string; events: EventRecord[]; aliases: AliasOut[]; metricOf: (m: string) => ReturnType<ReturnType<typeof loadVault>["registry"]["metric"]>; sync: SyncResult }> => {
+    async (): Promise<{ duplicate: string } | { capture: string; events: EventRecord[]; aliases: AliasOut[]; metricOf: (m: string) => ReturnType<ReturnType<typeof loadVault>["registry"]["metric"]>; sync: SyncResult }> => {
       await assertWritableRepo(ctx); // refuse before reading or writing anything
       const vault = loadVault(ctx.root);
       const log = vault.log;
+
+      if (args.dedupe !== undefined) {
+        const found = findRequest(vault, args.dedupe, "undo");
+        if (found.kind === "done") return { duplicate: found.capture };
+        if (found.kind === "conflict") throw new UsageError(found.message);
+      }
 
       let captureId: string;
       if (target === "last") {
@@ -108,7 +159,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       const logRecords: LogRecord[] = [];
       let undoCapture: string | undefined;
       if (args.text !== undefined) {
-        const cap = must(buildCapture({ id: newId(), recorded_at: recordedAt, src: writer, text: args.text }), "capture record");
+        const cap = must(buildCapture({ id: newId(), recorded_at: recordedAt, src: writer, text: args.text, ...(args.dedupe === undefined ? {} : { dedupe_key: args.dedupe }) }), "capture record");
         logRecords.push(cap);
         undoCapture = cap.id;
       }
@@ -143,6 +194,12 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     },
   );
 
+  if ("duplicate" in out) {
+    const message = renderAlreadyDone(out.duplicate);
+    if (ctx.json) ctx.printJson({ status: "duplicate", capture: out.duplicate, message });
+    else ctx.print(message);
+    return 0;
+  }
   warnIfNotCommitted(ctx, out.sync);
   const n = out.events.length;
   if (ctx.json) {

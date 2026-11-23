@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { cleanupTemps } from "./helpers/repo.ts";
+import { cleanupTemps, MAIN_TS } from "./helpers/repo.ts";
 import { cap, del, ev, seedEvents, snapshot, supersede } from "./helpers/seed.ts";
 import { makeVault } from "./helpers/vault.ts";
 
@@ -380,3 +380,79 @@ test("supervised output is byte-identical to the worker's own output (stdout, st
     expect(supervised.stderr).toBe(direct.stderr);
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// Watchdog: the worker's own helper stops a runaway query when the parent dies.
+
+/** Live processes whose command line mentions `needle`: { pid, ppid, command }. */
+function procs(needle: string): { pid: number; ppid: number; command: string }[] {
+  const out = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,command="], { stdout: "pipe" }).stdout.toString();
+  return out
+    .split("\n")
+    .filter((l) => l.includes(needle))
+    .map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3]! }));
+}
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(cond: () => boolean, ms: number): Promise<boolean> {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; ) {
+    if (cond()) return true;
+    await sleepMs(100);
+  }
+  return cond();
+}
+
+/** The watchdog helpers of one vault (its root is the helper's last argument). */
+const helpers = (root: string) => procs("exo-query-watchdog").filter((p) => p.command.includes(root));
+
+/** Runs the runaway query under `cmd` (bun main.ts, or the bundle), SIGKILLs the parent, and checks the aftermath. */
+async function parentKillProbe(entry: string[], token: string): Promise<void> {
+  const v = boxingVault();
+  const parent = Bun.spawn(["bun", ...entry, "--vault", v.root, "query", RUNAWAY(token), "--timeout", "120"], {
+    env: { ...process.env, EXO_NO_SYNC: "1" },
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    expect(await until(() => procs(token).some((p) => p.ppid === parent.pid) && helpers(v.root).length === 1, 20_000)).toBe(true);
+    const worker = procs(token).find((p) => p.ppid === parent.pid)!;
+    expect(helpers(v.root)[0]!.ppid).toBe(worker.pid);
+    parent.kill("SIGKILL");
+    await parent.exited;
+    expect(await until(() => procs(token).length === 0, 6000)).toBe(true);
+    expect(await until(() => helpers(v.root).length === 0, 6000)).toBe(true);
+  } finally {
+    parent.kill("SIGKILL");
+    for (const p of procs(token)) process.kill(p.pid, "SIGKILL");
+    for (const p of helpers(v.root)) process.kill(p.pid, "SIGKILL");
+  }
+}
+
+test("SIGKILL of the parent: the runaway worker and its watchdog helper are gone within seconds", async () => {
+  await parentKillProbe([MAIN_TS], `RUNAWAY_${process.pid}_parentkill`);
+}, 60_000);
+
+test("a normal query leaves no watchdog helper behind", async () => {
+  const v = boxingVault();
+  const r = await v.exo(["query", "select 1 as one"]);
+  expect(r.code).toBe(0);
+  expect(await until(() => helpers(v.root).length === 0, 3000)).toBe(true);
+  const bad = await v.exo(["query", "select nope"]);
+  expect(bad.code).toBe(1);
+  expect(await until(() => helpers(v.root).length === 0, 3000)).toBe(true);
+}, 30_000);
+
+test("the timeout and the output limit leave neither worker nor helper", async () => {
+  const token = `RUNAWAY_${process.pid}_timeout`;
+  const v = boxingVault();
+  const t = await v.exo(["query", RUNAWAY(token), "--timeout", "1"]);
+  expect(t.code).toBe(1);
+  expect(t.stderr).toBe("exo: query exceeded the time limit of 1 s and was stopped\n");
+  const o = await v.exo(["query", "select printf('%.*c',2000000,'x')"], { env: { EXO_QUERY_MAX_BYTES: "1000" } });
+  expect(o.code).toBe(1);
+  expect(o.stderr).toContain("output exceeded");
+  expect(procs(token)).toEqual([]);
+  expect(await until(() => helpers(v.root).length === 0, 4000)).toBe(true);
+}, 30_000);

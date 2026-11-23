@@ -45,8 +45,8 @@ Usage: exo [--vault <path>] [--json] <command> [args]
 Commands:
   log [--dry-run] [--no-sync]                     log one JSON batch from stdin
   confirm <proposal-id> [--no-sync]               apply a parked batch
-  undo <capture-id|last> [--text "..."] [--no-sync]
-  fix <event-id> key=value... [--text "..."] [--no-sync]
+  undo <capture-id|last> [--text "..." [--dedupe <key>]] [--no-sync]
+  fix <event-id> key=value... [--text "..." [--dedupe <key>]] [--no-sync]
   query "<sql>" [--limit N] [--timeout <seconds>] read-only SQL over the resolved views
   status [--period week|month]                    progress against goals
   check [--staged] [--strict]                     validate event and registry files

@@ -55,6 +55,57 @@ function parseMaxBytes(raw: string): number {
   return Number(raw);
 }
 
+/** Seconds added to the query's time limit before the watchdog acts, so the parent's own timer goes first. */
+const WATCHDOG_MARGIN_SECONDS = 2;
+/** Names the supervising parent's pid for the worker (watchdog: kill the worker once it is orphaned). */
+const PARENT_PID_ENV = "EXO_QUERY_PARENT_PID";
+
+/**
+ * The watchdog, plain POSIX sh. Arguments: $1 worker pid, $2 supervising parent pid (may be empty),
+ * $3 seconds until the deadline, $4 vault root (unused: only makes the helper identifiable in `ps`).
+ * It is spawned by the worker, so its own parent is the worker. Every second it checks, in this order:
+ *  1. its own parent is still the worker; otherwise the worker is gone (and this pid may already
+ *     belong to anything): exit without touching any process;
+ *  2. the deadline has passed, or the worker's parent is no longer the supervisor (orphaned): then
+ *     re-check 1 and only then kill -9 the worker, which is by that check still its own parent.
+ */
+export const WATCHDOG_SCRIPT = `ppid() { set -- $(ps -o ppid= -p "$1" 2>/dev/null); echo "\${1:-0}"; }
+w=$1; p=$2; end=$(( $(date +%s) + $3 ))
+while :; do
+  [ "$(ppid $$)" = "$w" ] || exit 0
+  if [ "$(date +%s)" -ge "$end" ] || { [ -n "$p" ] && [ "$(ppid "$w")" != "$p" ]; }; then
+    [ "$(ppid $$)" = "$w" ] && kill -9 "$w" 2>/dev/null
+    exit 0
+  fi
+  sleep 1
+done`;
+
+/** Starts the watchdog (worker only). Returns a function that stops it; never throws. */
+function startWatchdog(root: string, parentPid: string | undefined, timeoutSeconds: number): () => void {
+  try {
+    const seconds = Math.min(MAX_TIMER_MS, Math.ceil(timeoutSeconds) + WATCHDOG_MARGIN_SECONDS);
+    const helper = Bun.spawn(["sh", "-c", WATCHDOG_SCRIPT, "exo-query-watchdog", String(process.pid), parentPid ?? "", String(seconds), root], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true, // own session: no signal aimed at the worker's group reaches it, and it holds none of our pipes
+    });
+    helper.unref();
+    return () => {
+      // The helper leads its own process group (setsid): this also takes its `sleep`. Skipped when
+      // it has already exited, so a recycled pid is never signalled.
+      if (helper.exitCode !== null || helper.signalCode !== null) return;
+      try {
+        process.kill(-helper.pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    };
+  } catch {
+    return () => {}; // no sh: the parent's timer still applies
+  }
+}
+
 export async function run(ctx: Context, argv: string[]): Promise<number> {
   const positional: string[] = [];
   let limit = DEFAULT_ROW_LIMIT;
@@ -95,6 +146,15 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   const maxBytes = ctx.env.EXO_QUERY_MAX_BYTES ? parseMaxBytes(ctx.env.EXO_QUERY_MAX_BYTES) : DEFAULT_MAX_OUTPUT_BYTES;
   if (!worker) return supervise(ctx, argv, timeoutSeconds, maxBytes);
 
+  const stopWatchdog = startWatchdog(ctx.root, ctx.env[PARENT_PID_ENV], timeoutSeconds);
+  try {
+    return await runWorker(ctx, positional[0]!, limit);
+  } finally {
+    stopWatchdog();
+  }
+}
+
+async function runWorker(ctx: Context, sql: string, limit: number): Promise<number> {
   const vault = loadVault(ctx.root);
   reportProblems(ctx, vault.problems);
   const db = await openDb(vault);
@@ -102,7 +162,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     // The tool may configure the connection; the validator only restricts the user's SQL. Not a
     // write, so allowed under query_only. A larger allocation fails with "out of memory".
     db.exec(`pragma hard_heap_limit = ${WORKER_HEAP_LIMIT_BYTES}`);
-    const r = runQuery(db, positional[0]!, { limit });
+    const r = runQuery(db, sql, { limit });
     if (!r.ok) {
       const message = r.problems.map((p) => p.message).join("\n");
       if (ctx.json) ctx.printJson({ status: "error", code: r.problems[0]?.code ?? "error", message });
@@ -128,7 +188,7 @@ async function supervise(ctx: Context, argv: string[], timeoutSeconds: number, m
   const args = [process.execPath, ...(script ? [script] : []), "--vault", ctx.root, ...(ctx.json ? ["--json"] : []), "query", ...argv];
   const proc = Bun.spawn(args, {
     cwd: process.cwd(),
-    env: { ...ctx.env, EXO_QUERY_WORKER: "1" },
+    env: { ...ctx.env, EXO_QUERY_WORKER: "1", [PARENT_PID_ENV]: String(process.pid) },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

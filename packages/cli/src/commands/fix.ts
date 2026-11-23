@@ -14,11 +14,15 @@ import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
+import { findRequest, renderAlreadyDone } from "./undo.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { applyWrite, assertWritableRepo, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
-const USAGE = `Usage: exo fix <event-id> key=value… [--text "<user message>"] [--no-sync]
+const USAGE = `Usage: exo fix <event-id> key=value… [--text "<user message>"] [--dedupe <key>] [--no-sync]
+
+  --dedupe <key>  needs --text; the key of the message that asked for this (tg:<chat_id>:<message_id>).
+                  A redelivered request with the same key changes nothing and says "Already done".
 
 Keys: value=<number> unit=<unit> at=<instant|local date-time|date> metric=<metric id>;
 any other key is an attribute (kg=90, reps=8, exercise=dips). key=null stores null, key= removes it.`;
@@ -29,6 +33,7 @@ interface Args {
   id?: string;
   pairs: { key: string; raw: string }[];
   text?: string;
+  dedupe?: string;
   noSync: boolean;
   help: boolean;
 }
@@ -45,6 +50,11 @@ function parseArgs(argv: string[]): Args {
       if (v === undefined) throw new UsageError(`fix: --text needs a value\n${USAGE}`);
       o.text = v;
     } else if (a.startsWith("--text=")) o.text = a.slice("--text=".length);
+    else if (a === "--dedupe") {
+      const v = argv[++i];
+      if (v === undefined) throw new UsageError(`fix: --dedupe needs a value\n${USAGE}`);
+      o.dedupe = v;
+    } else if (a.startsWith("--dedupe=")) o.dedupe = a.slice("--dedupe=".length);
     else if (a.startsWith("--")) throw new UsageError(`fix: unknown option ${JSON.stringify(a)}\n${USAGE}`);
     else if (o.id === undefined) o.id = a;
     else {
@@ -57,6 +67,10 @@ function parseArgs(argv: string[]): Args {
     }
   }
   if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`fix: --text must not be empty\n${USAGE}`);
+  if (o.dedupe !== undefined && o.dedupe.trim() === "") throw new UsageError(`fix: --dedupe must not be empty\n${USAGE}`);
+  if (o.dedupe !== undefined && o.text === undefined) {
+    throw new UsageError(`fix: --dedupe needs --text (the user's message); the key is stored on the capture record that --text creates\n${USAGE}`);
+  }
   return o;
 }
 
@@ -113,7 +127,7 @@ function show(v: unknown): string {
   return v === undefined ? "(unset)" : typeof v === "string" ? v : JSON.stringify(v);
 }
 
-type Out = { kind: "invalid"; errors: BatchError[] } | { kind: "fixed"; event: EventRecord; changes: Change[]; sync: SyncResult };
+type Out = { kind: "duplicate"; capture: string } | { kind: "invalid"; errors: BatchError[] } | { kind: "fixed"; event: EventRecord; changes: Change[]; sync: SyncResult };
 
 export async function run(ctx: Context, argv: string[]): Promise<number> {
   const args = parseArgs(argv);
@@ -154,6 +168,11 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     await assertWritableRepo(ctx); // refuse before reading or writing anything
     const vault = loadVault(ctx.root);
     const log = vault.log;
+    if (args.dedupe !== undefined) {
+      const found = findRequest(vault, args.dedupe, "fix");
+      if (found.kind === "done") return { kind: "duplicate", capture: found.capture };
+      if (found.kind === "conflict") throw new UsageError(found.message);
+    }
     const cur = log.eventById.get(id);
     if (cur === undefined) {
       if (log.deletedIds.has(id)) throw new UsageError(`fix: event ${id} was deleted (undone); nothing to fix`);
@@ -226,7 +245,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     const logRecords: LogRecord[] = [];
     let capture: string | undefined;
     if (args.text !== undefined) {
-      const cap = must(buildCapture({ id: newId(), recorded_at: recordedAt, src: writer, text: args.text }), "capture record");
+      const cap = must(buildCapture({ id: newId(), recorded_at: recordedAt, src: writer, text: args.text, ...(args.dedupe === undefined ? {} : { dedupe_key: args.dedupe }) }), "capture record");
       logRecords.push(cap);
       capture = cap.id;
     }
@@ -243,6 +262,12 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     return { kind: "fixed", event: corrected, changes, sync: res.sync };
   });
 
+  if (out.kind === "duplicate") {
+    const message = renderAlreadyDone(out.capture);
+    if (ctx.json) ctx.printJson({ status: "duplicate", capture: out.capture, message });
+    else ctx.print(message);
+    return 0;
+  }
   if (out.kind === "invalid") {
     if (ctx.json) ctx.printJson({ status: "error", errors: out.errors });
     else ctx.warn([`exo: fix: the corrected event is invalid (${out.errors.length} ${out.errors.length === 1 ? "problem" : "problems"}). Nothing written.`, ...out.errors.map((e) => `- ${e.message}`)].join("\n"));

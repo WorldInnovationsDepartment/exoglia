@@ -402,3 +402,60 @@ describe("exo fix re-derives session and set_index of a set that moves (README \
     expect(lastFixed(v)).toMatchObject({ session: sat[0]!.session, attrs: { set_index: 7 } });
   });
 });
+
+describe("exo fix --dedupe (a redelivered request is harmless)", () => {
+  async function one(): Promise<{ v: TestVault; id: string }> {
+    const v = makeVault();
+    await log(v, { text: "boxing 30", events: [boxing(30)] });
+    return { v, id: v.lines(EVENTS).find((l) => l.kind === "event")!.id as string };
+  }
+
+  test("the second delivery says already done, exits 0 and appends nothing", async () => {
+    const { v, id } = await one();
+    const args = ["fix", id, "value=45", "--text", "not 30 but 45", "--dedupe", "tg:1:9"];
+    const first = await v.exo(args);
+    expect(first.code).toBe(0);
+    expect(first.stdout).toContain("value: 30 → 45");
+    const cap = v.lines(EVENTS).find((l) => l.kind === "capture" && l.dedupe_key === "tg:1:9")!;
+    const s = state(v);
+    const second = await v.exo(args);
+    expect(second.code).toBe(0);
+    expect(second.stderr).toBe("");
+    expect(second.stdout).toBe(`Already done: this request was applied earlier (capture ${cap.id}).\n`);
+    expect(state(v)).toEqual(s);
+    expect(await rows(v, "select value from events")).toEqual([{ value: 45 }]);
+    const json = await v.exo(["--json", ...args]);
+    expect(json.json).toEqual({ status: "duplicate", capture: cap.id, message: `Already done: this request was applied earlier (capture ${cap.id}).` });
+    expect(state(v)).toEqual(s);
+    await check(v);
+  });
+
+  test("a new key is a new request", async () => {
+    const { v, id } = await one();
+    await v.exo(["fix", id, "value=45", "--text", "a", "--dedupe", "tg:1:9"]);
+    const r = await v.exo(["fix", id, "value=50", "--text", "b", "--dedupe", "tg:1:10"]);
+    expect(r.code).toBe(0);
+    expect(await rows(v, "select value from events")).toEqual([{ value: 50 }]);
+  });
+
+  test("--dedupe without --text is a usage error; a batch's key is a usage error", async () => {
+    const { v, id } = await one();
+    await log(v, { text: "b", dedupe: "tg:1:5", events: [boxing(10)] });
+    const s = state(v);
+    const r = await v.exo(["fix", id, "value=45", "--dedupe", "tg:1:9"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("--dedupe needs --text");
+    const b = await v.exo(["fix", id, "value=45", "--text", "x", "--dedupe", "tg:1:5"]);
+    expect(b.code).toBe(1);
+    expect(b.stderr).toContain("already the dedupe key of a logged batch");
+    expect(state(v)).toEqual(s);
+  });
+
+  test("without --dedupe a repeated fix still fails with nothing to change", async () => {
+    const { v, id } = await one();
+    expect((await v.exo(["fix", id, "value=45", "--text", "x"])).code).toBe(0);
+    const again = await v.exo(["fix", id, "value=45", "--text", "x"]);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain("nothing to change");
+  });
+});

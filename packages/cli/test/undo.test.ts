@@ -286,3 +286,84 @@ describe("exo undo", () => {
     expect(await rows(v, "select value from events")).toEqual([{ value: 30 }]);
   });
 });
+
+describe("exo undo --dedupe (a redelivered request is harmless)", () => {
+  const values = async (v: TestVault) => (await rows<{ value: number }>(v, "select value from events order by value")).map((r) => r.value);
+  async function three(): Promise<TestVault> {
+    const v = makeVault();
+    for (const [i, n] of [10, 20, 30].entries()) await log(v, { text: `b${n}`, events: [boxing(n)] }, `2026-11-23T0${i + 6}:00:00.000Z`);
+    return v;
+  }
+
+  test("the second delivery says already done, exits 0 and leaves the files byte for byte", async () => {
+    const v = await three();
+    const args = ["undo", "last", "--text", "undo the last one", "--dedupe", "tg:1:9"];
+    const first = await v.exo(args);
+    expect(first.code).toBe(0);
+    expect(first.stdout).toStartWith("Removed 1 event of capture");
+    expect(await values(v)).toEqual([10, 20]);
+    const cap = v.lines(EVENTS).find((l) => l.kind === "capture" && l.dedupe_key === "tg:1:9")!;
+    expect(cap).toMatchObject({ text: "undo the last one" });
+    const s = state(v);
+    const second = await v.exo(args);
+    expect(second.code).toBe(0);
+    expect(second.stderr).toBe("");
+    expect(second.stdout).toBe(`Already done: this request was applied earlier (capture ${cap.id}).\n`);
+    expect(await values(v)).toEqual([10, 20]);
+    expect(state(v)).toEqual(s);
+    const json = await v.exo(["--json", ...args]);
+    expect(json.code).toBe(0);
+    expect(json.json).toEqual({ status: "duplicate", capture: cap.id, message: `Already done: this request was applied earlier (capture ${cap.id}).` });
+    expect(state(v)).toEqual(s);
+    await check(v);
+  });
+
+  test("a new key after an earlier undo works normally", async () => {
+    const v = await three();
+    await v.exo(["undo", "last", "--text", "a", "--dedupe", "tg:1:9"]);
+    const r = await v.exo(["undo", "last", "--text", "b", "--dedupe", "tg:1:10"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toStartWith("Removed 1 event");
+    expect(await values(v)).toEqual([10]);
+  });
+
+  test("--dedupe without --text is a usage error and writes nothing", async () => {
+    const v = await three();
+    const s = state(v);
+    const r = await v.exo(["undo", "last", "--dedupe", "tg:1:9"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("--dedupe needs --text");
+    expect(state(v)).toEqual(s);
+    const e = await v.exo(["undo", "last", "--text", "x", "--dedupe", " "]);
+    expect(e.code).toBe(1);
+    expect(e.stderr).toContain("--dedupe must not be empty");
+  });
+
+  test("a key that belongs to a logged batch (or an exo fix request) is a usage error naming the conflict", async () => {
+    const v = makeVault();
+    await log(v, { text: "b", dedupe: "tg:1:5", events: [boxing(10)] });
+    await log(v, { text: "c", events: [boxing(20)] }, "2026-11-23T11:00:00.000Z");
+    const s = state(v);
+    const r = await v.exo(["undo", "last", "--text", "x", "--dedupe", "tg:1:5"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("already the dedupe key of a logged batch");
+    const ev = await v.exo(["undo", "last", "--text", "x", "--dedupe", "tg:1:5:1"]);
+    expect(ev.code).toBe(1);
+    expect(ev.stderr).toContain("already used by a logged entry");
+    expect(state(v)).toEqual(s);
+    // The same key already used by an `exo fix` request is not "already undone" either.
+    const id = v.lines(EVENTS).filter((l) => l.kind === "event").pop()!.id as string;
+    expect((await v.exo(["fix", id, "value=21", "--text", "fix", "--dedupe", "tg:1:6"])).code).toBe(0);
+    const f = await v.exo(["undo", "last", "--text", "x", "--dedupe", "tg:1:6"]);
+    expect(f.code).toBe(1);
+    expect(f.stderr).toContain("an exo fix request");
+  });
+
+  test("without --dedupe nothing changes: two undos remove two captures", async () => {
+    const v = await three();
+    await v.exo(["undo", "last", "--text", "undo the last one"]);
+    await v.exo(["undo", "last", "--text", "undo the last one"]);
+    expect(await values(v)).toEqual([10]);
+    expect(v.lines(EVENTS).filter((l) => l.kind === "capture" && "dedupe_key" in l && l.text === "undo the last one")).toEqual([]);
+  });
+});
