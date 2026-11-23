@@ -1,0 +1,141 @@
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { COMMANDS, parseGlobalArgs, runMain } from "../src/main.ts";
+import { VERSION } from "../src/version.ts";
+import { CLI_DIR, cleanupTemps, git, MAIN_TS, tempDir } from "./helpers/repo.ts";
+
+afterAll(cleanupTemps);
+// Real git runs and subprocesses: well above bun's 5 s default.
+setDefaultTimeout(30_000);
+
+async function capture(argv: string[], opts: { cwd?: string } = {}) {
+  let stdout = "";
+  let stderr = "";
+  const code = await runMain(argv, {
+    ...opts,
+    stdout: { write: (t) => void (stdout += t) },
+    stderr: { write: (t) => void (stderr += t) },
+  });
+  return { code, stdout, stderr };
+}
+
+function repo(): string {
+  const d = realpathSync(tempDir("exo-main-"));
+  git(d, ["init", "-q"]);
+  return d;
+}
+
+describe("exo binary", () => {
+  test("--version prints exo <version> (and matches package.json)", () => {
+    const r = Bun.spawnSync(["bun", MAIN_TS, "--version"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString()).toBe(`exo ${VERSION}\n`);
+    expect(JSON.parse(readFileSync(join(CLI_DIR, "package.json"), "utf8")).version).toBe(VERSION);
+  });
+
+  test("keeps the shebang as its first line", () => {
+    expect(readFileSync(MAIN_TS, "utf8").split("\n")[0]).toBe("#!/usr/bin/env bun");
+  });
+
+  test("a stub command exits 2 with 'not implemented'; outside a vault exits 2", () => {
+    const d = repo();
+    const r = Bun.spawnSync(["bun", MAIN_TS, "--vault", d, "status"]);
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toBe("exo status: not implemented\n");
+    const outside = Bun.spawnSync(["bun", MAIN_TS, "--json", "check"], { cwd: realpathSync(tempDir()) });
+    expect(outside.exitCode).toBe(2);
+    expect(JSON.parse(outside.stdout.toString())).toMatchObject({ status: "error", error: "environment", code: "not-a-vault" });
+  });
+});
+
+describe("dispatch", () => {
+  test("--help prints usage listing every command, exit 0", async () => {
+    const r = await capture(["--help"]);
+    expect(r.code).toBe(0);
+    for (const c of ["log", "confirm", "undo", "fix", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities"]) {
+      expect(r.stdout).toContain(c);
+    }
+  });
+
+  test("no command and unknown commands are usage errors (exit 1); --json prints one error object", async () => {
+    expect((await capture([])).code).toBe(1);
+    const u = await capture(["frobnicate"]);
+    expect(u.code).toBe(1);
+    expect(u.stderr).toContain('unknown command "frobnicate"');
+    const j = await capture(["frobnicate", "--json"]);
+    expect(j.code).toBe(1);
+    expect(j.stderr).toBe("");
+    const obj = JSON.parse(j.stdout);
+    expect(obj).toMatchObject({ status: "error", error: "usage" });
+    expect(j.stdout.trim().split("\n").length).toBe(1);
+    expect((await capture(["--vault"])).code).toBe(1);
+    expect((await capture(["--bogus", "log"])).code).toBe(1);
+    expect((await capture(["toString"])).code).toBe(1); // no prototype lookups
+  });
+
+  test("every command has its own module exporting run(); each stub says not implemented and returns 2", async () => {
+    const d = repo();
+    const names = Object.keys(COMMANDS).sort();
+    expect(names).toEqual(["check", "confirm", "entities", "fix", "hooks", "import", "log", "metrics", "query", "status", "undo"]);
+    for (const name of names) {
+      const mod = await COMMANDS[name]!();
+      expect(typeof mod.run).toBe("function");
+      const r = await capture(["--vault", d, name]);
+      expect(r.code).toBe(2);
+      const label = name === "hooks" ? "hooks install" : name === "import" ? "import wetware" : name;
+      expect(r.stderr).toBe(`exo ${label}: not implemented\n`);
+    }
+  });
+
+  test("errors thrown by a command map to exit codes: usage 1, environment 2, anything else 2", async () => {
+    const { EnvironmentError, UsageError } = await import("../src/errors.ts");
+    const d = repo();
+    const mk = (e: unknown) => async () => ({ run: async () => { throw e; } });
+    const commands = { u: mk(new UsageError("bad input")), e: mk(new EnvironmentError("no env")), x: mk(new TypeError("bug")) };
+    const run = async (argv: string[]) => {
+      let stdout = "";
+      let stderr = "";
+      const code = await runMain(argv, { commands, stdout: { write: (t) => void (stdout += t) }, stderr: { write: (t) => void (stderr += t) } });
+      return { code, stdout, stderr };
+    };
+    expect(await run(["--vault", d, "u"])).toMatchObject({ code: 1, stderr: "exo: bad input\n" });
+    expect(await run(["--vault", d, "e"])).toMatchObject({ code: 2, stderr: "exo: no env\n" });
+    const x = await run(["--vault", d, "x", "--json"]);
+    expect(x.code).toBe(2);
+    expect(JSON.parse(x.stdout)).toMatchObject({ status: "error", error: "internal" });
+  });
+
+  test("the command receives argv without global flags, and a context built from them", async () => {
+    const d = repo();
+    let seen: { argv: string[]; json: boolean; root: string } | undefined;
+    const commands = {
+      probe: async () => ({
+        run: async (ctx: { json: boolean; root: string }, argv: string[]) => {
+          seen = { argv, json: ctx.json, root: ctx.root };
+          return 0;
+        },
+      }),
+    };
+    const code = await runMain(["probe", "a", "--vault", d, "b", "--json", "--help", "--", "--json"], { commands: commands as never });
+    expect(code).toBe(0);
+    expect(seen).toEqual({ argv: ["a", "b", "--help", "--", "--json"], json: true, root: d });
+  });
+});
+
+describe("parseGlobalArgs", () => {
+  test("flags anywhere before --, --vault=, --help only before the command", () => {
+    expect(parseGlobalArgs(["--vault=/v", "query", "select 1", "--json"])).toEqual({
+      vault: "/v",
+      json: true,
+      help: false,
+      version: false,
+      command: "query",
+      rest: ["select 1"],
+    });
+    expect(parseGlobalArgs(["-h"]).help).toBe(true);
+    expect(parseGlobalArgs(["log", "-h"]).rest).toEqual(["-h"]);
+    expect(parseGlobalArgs(["hooks", "install", "--force"])).toMatchObject({ command: "hooks", rest: ["install", "--force"] });
+    expect(parseGlobalArgs(["log", "--version"]).version).toBe(true);
+  });
+});
