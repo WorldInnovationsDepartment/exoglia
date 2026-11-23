@@ -24,6 +24,7 @@ import {
   resolveAt,
   type CaptureRecord,
   type EventRecord,
+  type LearnedAlias,
   type Located,
   type MetricDef,
   type MetricSuggestion,
@@ -747,10 +748,29 @@ export function planBatch(input: PlanInput): BatchPlan {
         const se = entityReg.resolveEntity(def.metric, ev.same_as, kind);
         entityAgrees = se.kind === "exact" && fold(se.target.name) === fold(entityName);
       }
-      if (!metricAgrees && !entityAgrees)
+      if (!metricAgrees && !entityAgrees) {
+        // How to change an earlier answer: the learned alias that makes the name resolve names the
+        // capture that taught it (exo undo of that capture forgets it).
+        const rawEntity = kind !== null && typeof ev.attrs?.[kind] === "string" ? (ev.attrs[kind] as string) : undefined;
+        const taught =
+          (rawEntity !== undefined && entityName !== undefined && kind !== null
+            ? learnedFor(entityReg, rawEntity, { metric: def.metric, entity_kind: kind, name: entityName })
+            : undefined) ?? learnedFor(reg, ev.metric ?? ev.name ?? "", { metric: def.metric });
+        const how =
+          taught === undefined
+            ? ""
+            : taught.capture !== undefined
+              ? `; "${taught.alias}" means that because an earlier confirmed answer (capture ${taught.capture}) taught it. To change the answer, undo that capture with exo undo ${taught.capture} (this also removes its events), then send the batch again`
+              : `; "${taught.alias}" means that because of the learned alias record ${taught.id} in ${taught.file}`;
         errors.push(
-          berr(index, "same_as", "same-as-mismatch", `${p}same_as ${JSON.stringify(ev.same_as)} contradicts the event, which already resolves to ${entityName !== undefined ? `"${entityName}"` : def.metric}`),
+          berr(
+            index,
+            "same_as",
+            "same-as-mismatch",
+            `${p}same_as ${JSON.stringify(ev.same_as)} contradicts the event, which already resolves to ${entityName !== undefined ? `"${entityName}"` : def.metric}${how}`,
+          ),
         );
+      }
     }
 
     const m = measureAndTime(def, { value: ev.value, unit: ev.unit, attrs }, ev.at, tz, () => eventNowMs, index, input.now.getTime());
@@ -766,25 +786,30 @@ export function planBatch(input: PlanInput): BatchPlan {
   const captureId = errors.length === 0 ? (input.captureId ?? input.newId()) : null;
 
   // Pass 3: sessions and set indexes (README "Sessions and set index").
+  // The indexes are built once per plan (one pass over the log), not per event.
   const planned = work.map((w) => w.planned).filter((x): x is PlannedEvent => x !== undefined);
-  const batchSessions = new Map<string, string>();
-  const done: PlannedEvent[] = [];
+  const setMetrics = new Map<string, string | null>(); // set metric -> its entity kind
   for (const e of planned) {
     const def = defs.get(e.metric);
-    if (def && def.value_type === "set") {
-      const key = `${e.metric}\u0000${e.date}`;
-      let session = batchSessions.get(key);
-      if (session === undefined) {
-        session = existingSession(vault.log.events, e.metric, e.date);
-        session ??= errors.length === 0 ? input.newId() : undefined;
-        if (session !== undefined) batchSessions.set(key, session);
-      }
-      if (session !== undefined) e.session = session;
-      if (e.attrs.set_index === undefined || e.attrs.set_index === null) {
-        e.attrs = withNextSetIndex(e, def.entity, [...vault.log.events, ...done]);
-      }
+    if (def && def.value_type === "set") setMetrics.set(def.metric, def.entity);
+  }
+  const index = new SetIndex(setMetrics, vault.log.events);
+  const batchSessions = new Map<string, string>();
+  for (const e of planned) {
+    if (!setMetrics.has(e.metric)) continue;
+    const kind = setMetrics.get(e.metric) ?? null;
+    const key = `${e.metric}\u0000${e.date}`;
+    let session = batchSessions.get(key);
+    if (session === undefined) {
+      session = index.session(e.metric, e.date);
+      session ??= errors.length === 0 ? input.newId() : undefined;
+      if (session !== undefined) batchSessions.set(key, session);
     }
-    done.push(e);
+    if (session !== undefined) e.session = session;
+    if (e.attrs.set_index === undefined || e.attrs.set_index === null) {
+      e.attrs = orderSetAttrs(e.attrs, kind, index.count(e.metric, e.date, kind === null ? undefined : e.attrs[kind]) + 1);
+    }
+    index.add(e.metric, e.date, kind === null ? undefined : e.attrs[kind]);
   }
 
   // Report in batch order: errors by event number (batch-level first), decisions by first event.
@@ -825,6 +850,17 @@ export function planBatch(input: PlanInput): BatchPlan {
   return { ...base, outcome: "logged", capture: cap.value, records };
 }
 
+/** The learned alias in effect that maps `name` to this target, if any. */
+function learnedFor(reg: Registry, name: string, t: { metric: string; entity_kind?: string; name?: string }): LearnedAlias | undefined {
+  const f = fold(name);
+  return reg.learnedAliases.find(
+    (l) =>
+      fold(l.alias) === f &&
+      l.metric === t.metric &&
+      (t.name === undefined ? l.entity_kind === undefined : l.entity_kind === t.entity_kind && l.name !== undefined && fold(l.name) === fold(t.name)),
+  );
+}
+
 /** The names of every candidate when a name matched several targets exactly, else undefined. */
 function ambiguousCandidates<T>(r: NameResolution<T>, key: (t: T) => string): string[] | undefined {
   return r.kind === "close" && r.ambiguous ? [r.best, ...r.others].map((c) => key(c.target)) : undefined;
@@ -851,6 +887,46 @@ export function existingSession(events: readonly EventRecord[], metric: string, 
   let session: string | undefined;
   for (const x of events) if (x.metric === metric && x.date === date && x.session !== undefined) session = x.session;
   return session;
+}
+
+/** The entity part of a set-index key; null when the value never matches anything (`withNextSetIndex`). */
+function entityPart(v: unknown): string | null {
+  if (typeof v === "string") return `s\u0000${fold(v)}`;
+  if (v === undefined || v === null) return "n";
+  return null;
+}
+
+/**
+ * Sessions and set counts of the set metrics of one plan, built with one pass over the log: the
+ * same answers as `existingSession` and `withNextSetIndex`, in constant time per event.
+ */
+class SetIndex {
+  private sessions = new Map<string, string>();
+  private counts = new Map<string, number>();
+  constructor(
+    private readonly kinds: ReadonlyMap<string, string | null>,
+    events: readonly EventRecord[],
+  ) {
+    for (const x of events) {
+      if (!kinds.has(x.metric)) continue;
+      if (x.session !== undefined) this.sessions.set(`${x.metric}\u0000${x.date}`, x.session);
+      const kind = kinds.get(x.metric) ?? null;
+      this.add(x.metric, x.date, kind === null ? undefined : x.attrs[kind]);
+    }
+  }
+  session(metric: string, date: string): string | undefined {
+    return this.sessions.get(`${metric}\u0000${date}`);
+  }
+  count(metric: string, date: string, entity: unknown): number {
+    const p = entityPart(entity);
+    return p === null ? 0 : (this.counts.get(`${metric}\u0000${date}\u0000${p}`) ?? 0);
+  }
+  add(metric: string, date: string, entity: unknown): void {
+    const p = entityPart(entity);
+    if (p === null) return;
+    const k = `${metric}\u0000${date}\u0000${p}`;
+    this.counts.set(k, (this.counts.get(k) ?? 0) + 1);
+  }
 }
 
 /**

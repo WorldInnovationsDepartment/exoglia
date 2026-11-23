@@ -103,7 +103,7 @@ const processErr: Output = { write: (t) => void process.stderr.write(t) };
 
 /**
  * Builds the context. Locates the vault and its git dir (EnvironmentError when the path is
- * not inside a git work tree) and validates EXO_NOW. Everything that needs git config is lazy.
+ * not inside a git work tree or has no `Metrics/` folder) and validates EXO_NOW. Everything that needs git config is lazy.
  */
 export async function createContext(opts: ContextOptions = {}): Promise<Context> {
   const env = opts.env ?? process.env;
@@ -136,6 +136,22 @@ export async function createContext(opts: ContextOptions = {}): Promise<Context>
       );
     }
     root = realpathSync(top.stdout.trim());
+  }
+
+  // A vault has a Metrics/ folder (empty is fine). Without one the path is almost certainly wrong,
+  // and reading commands would report an empty vault instead of saying so.
+  let hasMetrics = false;
+  try {
+    hasMetrics = statSync(join(root, "Metrics")).isDirectory();
+  } catch {
+    /* missing */
+  }
+  if (!hasMetrics) {
+    throw new EnvironmentError(
+      `${root} has no Metrics/ folder, so it is not an exo vault${opts.vault !== undefined ? ` (check the --vault path ${opts.vault})` : ""}. ` +
+        "Run exo inside the vault or pass --vault <vault root>; in a new vault, create the folder first (mkdir Metrics)",
+      { code: "not-a-vault" },
+    );
   }
 
   const gd = await runGit(root, ["rev-parse", "--absolute-git-dir"]);

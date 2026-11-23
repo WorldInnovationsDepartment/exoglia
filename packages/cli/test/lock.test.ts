@@ -233,6 +233,7 @@ describe("timeout", () => {
   test("names the holder and exits 2 through main.ts (text and --json)", async () => {
     const dir = tempDir("exo-lockmain-");
     Bun.spawnSync(["git", "init", "-q", dir]);
+    mkdirSync(join(dir, "Metrics"));
     const gitDir = join(dir, ".git");
     const sleeper = Bun.spawn(["sleep", "30"]);
     try {

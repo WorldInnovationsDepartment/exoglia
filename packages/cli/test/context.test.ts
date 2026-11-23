@@ -12,6 +12,7 @@ setDefaultTimeout(30_000);
 function repo(): string {
   const d = realpathSync(tempDir("exo-ctx-"));
   git(d, ["init", "-q"]);
+  mkdirSync(join(d, "Metrics"));
   return d;
 }
 
@@ -100,6 +101,7 @@ describe("vault and git dir", () => {
     const work = join(base, "vault");
     const gd = join(base, "elsewhere", "vault.git");
     mkdirSync(work);
+    mkdirSync(join(work, "Metrics"));
     mkdirSync(join(base, "elsewhere"));
     git(base, ["init", "-q", `--separate-git-dir=${gd}`, work]);
     const ctx = await createContext({ cwd: work });
@@ -116,6 +118,39 @@ describe("vault and git dir", () => {
     expect(e2).toBeInstanceOf(EnvironmentError);
     const e3 = await createContext({ vault: join(d, "missing") }).catch((e) => e);
     expect(e3).toBeInstanceOf(EnvironmentError);
+  });
+});
+
+describe("a vault without a Metrics/ folder", () => {
+  test("is refused with an environment error naming the path (exit 2); an empty Metrics/ is a valid vault", async () => {
+    const d = realpathSync(tempDir("exo-ctx-"));
+    git(d, ["init", "-q"]);
+    const e = await createContext({ vault: d }).catch((x) => x);
+    expect(e).toBeInstanceOf(EnvironmentError);
+    expect(e.code).toBe("not-a-vault");
+    expect(e.message).toContain(`${d} has no Metrics/ folder`);
+    expect(e.message).toContain(`--vault path ${d}`);
+    const viaCwd = await createContext({ cwd: d }).catch((x) => x);
+    expect(viaCwd).toBeInstanceOf(EnvironmentError);
+    writeFileSync(join(d, "Metrics"), "a file, not a folder\n");
+    expect(await createContext({ vault: d }).catch((x) => x)).toBeInstanceOf(EnvironmentError);
+  });
+
+  test("through main.ts: reading and writing commands refuse; --help and --version still work", () => {
+    const d = realpathSync(tempDir("exo-ctx-"));
+    git(d, ["init", "-q"]);
+    const run = (...args: string[]) => Bun.spawnSync(["bun", join(HELPERS, "..", "..", "src", "main.ts"), "--vault", d, ...args]);
+    for (const args of [["metrics"], ["status"], ["check"], ["query", "select 1"], ["--json", "entities"]]) {
+      const r = run(...args);
+      expect([args, r.exitCode]).toEqual([args, 2]);
+      const out = args[0] === "--json" ? JSON.parse(r.stdout.toString()).message : r.stderr.toString();
+      expect(out).toContain(`${d} has no Metrics/ folder`);
+    }
+    expect(run("--help").exitCode).toBe(0);
+    expect(run("--version").exitCode).toBe(0);
+    mkdirSync(join(d, "Metrics"));
+    const ok = run("metrics");
+    expect(ok.exitCode).toBe(0);
   });
 });
 

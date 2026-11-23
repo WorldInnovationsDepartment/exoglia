@@ -101,6 +101,17 @@ export function findByDedupe(gitDir: string, dedupe: string, now: Date): Pending
   return listPending(gitDir, now).filter((p) => p.dedupe === dedupe);
 }
 
+/**
+ * The live pending batches parked for this same batch (oldest first): the same `dedupe` when the
+ * batch has one, otherwise a batch without `dedupe` and with identical content. Logging the batch
+ * completes them (`exo log`), and a resend of it is the same proposal.
+ */
+export function findMatching(gitDir: string, batch: Batch, now: Date): PendingBatch[] {
+  if (batch.dedupe !== undefined) return findByDedupe(gitDir, batch.dedupe, now);
+  const json = JSON.stringify(batch);
+  return listPending(gitDir, now).filter((p) => p.dedupe === null && JSON.stringify(p.batch) === json);
+}
+
 /** Writes a pending file atomically (temp file + rename), creating the directory. */
 export function writePending(gitDir: string, p: PendingBatch): string {
   const dir = pendingDir(gitDir);
