@@ -16,7 +16,7 @@ import {
 } from "../checker.ts";
 import type { Context } from "../context.ts";
 import { EnvironmentError, EXIT_OK, EXIT_USAGE, UsageError } from "../errors.ts";
-import { gitEnv, runGit } from "../git.ts";
+import { blobBytes as gitBlobBytes, runGit } from "../git.ts";
 import { loadVault } from "../store.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -59,17 +59,8 @@ async function stagedPaths(ctx: Context, prefix: string): Promise<{ path: string
 }
 
 /** The bytes of a blob (`:path` is the index, `HEAD:path` the last commit; top-level paths), or an error text. */
-async function blobBytes(ctx: Context, spec: string): Promise<Uint8Array | string> {
-  const p = Bun.spawn(["git", "cat-file", "blob", spec], {
-    cwd: ctx.root,
-    env: gitEnv(),
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
-  if (code !== 0) return err.trim() || `git cat-file exited ${code}`;
-  return new Uint8Array(out);
+function blobBytes(ctx: Context, spec: string): Promise<Uint8Array | string> {
+  return gitBlobBytes(ctx.root, spec);
 }
 
 function emit(ctx: Context, findings: Finding[], files: number, strict: boolean): number {

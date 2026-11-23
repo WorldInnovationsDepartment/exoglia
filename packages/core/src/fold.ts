@@ -68,6 +68,30 @@ export function skeleton(s: string): string {
   return out;
 }
 
+const LATIN_LETTER = /\p{Script=Latin}/u;
+const FOREIGN_LETTER = /[\p{Script=Cyrillic}\p{Script=Greek}]/u;
+
+/**
+ * The first word (a run of letters; digits and punctuation separate nothing and count as no
+ * script) that mixes Latin letters with Cyrillic or Greek ones, with the first letter of the
+ * minority script, else undefined. `tricеps` (Cyrillic `е`) mixes; `жим dumbbell` does not.
+ */
+export function mixedScriptWord(s: string): { word: string; letter: string; script: "Latin" | "Cyrillic" | "Greek" } | undefined {
+  for (const word of s.normalize("NFC").split(/[^\p{L}\p{M}\p{N}]+/u)) {
+    const letters = Array.from(word).filter((c) => /\p{L}/u.test(c));
+    const latin = letters.filter((c) => LATIN_LETTER.test(c));
+    const foreign = letters.filter((c) => FOREIGN_LETTER.test(c));
+    if (latin.length === 0 || foreign.length === 0) continue;
+    // Name the letter of the script the word uses less (the likely slip).
+    if (foreign.length <= latin.length) {
+      const letter = foreign[0]!;
+      return { word, letter, script: /\p{Script=Greek}/u.test(letter) ? "Greek" : "Cyrillic" };
+    }
+    return { word, letter: latin[0]!, script: "Latin" };
+  }
+  return undefined;
+}
+
 /** True when the string has at least one letter or digit (any script). A name without one is rejected. */
 export function hasLetterOrDigit(s: string): boolean {
   return /[\p{L}\p{N}]/u.test(s);

@@ -17,7 +17,7 @@ const REGISTRY = "Metrics/registry/mac.jsonl";
 const gitDirOf = (v: TestVault) => v.git(["rev-parse", "--absolute-git-dir"]);
 const pendingFiles = (v: TestVault): string[] => {
   const d = join(gitDirOf(v), "exo", "pending");
-  return existsSync(d) ? readdirSync(d).sort() : [];
+  return existsSync(d) ? readdirSync(d).filter((f) => !f.endsWith(".done.json")).sort() : []; // live proposals (not the records of completed ones)
 };
 const commits = (v: TestVault) => Number(v.git(["rev-list", "--count", "HEAD"]));
 const proposalOf = (stdout: string) => /proposal (\w{26})/.exec(stdout)?.[1] ?? "";

@@ -6,23 +6,25 @@
 // (`pending`), or writes nothing (`dry_run`, `duplicate`, `error`).
 // `exo log` never writes registry records or metric notes; only `exo confirm` creates things.
 //
-// A batch for which a proposal is parked (same `dedupe`, or identical content without one) is
-// that proposal's batch: logging it completes the proposal. The events get the proposal's fixed
-// capture id, so the `created`/`alias` records an interrupted `exo confirm` already wrote name a
-// capture that exists, and the pending file is removed once the write is committed (a later
-// `exo confirm` of it finds no such proposal). When that capture is already in the log (the
-// interrupted confirm got as far as the events), nothing is appended: the leftovers are
-// committed and the result is `duplicate`. Every commit also takes along what earlier writes left
-// uncommitted (write.ts).
+// Parked proposals of the same request (same `dedupe`; without one, identical content):
+// - in progress (an `exo confirm` started applying it and was interrupted): logging the batch
+//   completes that proposal by running the routine of `exo confirm` itself (applyProposal), with
+//   its fixed capture id and original time; it then is done. Whichever command the caller
+//   retries with, every crash point converges the same way.
+// - only parked (a question nobody answered): with the same `dedupe` (a redelivered message) the
+//   existing proposal is returned when it still asks the same; without a `dedupe` an identical
+//   batch is a NEW request (the same sentence dictated again): it gets a fresh proposal, or, when
+//   its names now resolve, is logged at the current time under a new capture; the old proposal
+//   is removed. A proposal superseded by a logged batch with the same `dedupe` is marked done.
+// Every commit also takes along what earlier writes left uncommitted (write.ts).
 
-import { metricNotePath, type EventRecord } from "@exoglia/core";
-import { existsSync } from "node:fs";
+import type { EventRecord } from "@exoglia/core";
 import { countsPerMetric, parseBatchJson, planBatch, type Batch, type BatchError, type BatchPlan, type Decision, type PlannedEvent } from "../batch.ts";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { withLock } from "../lock.ts";
-import { absPath } from "../files.ts";
-import { findMatching, PENDING_TTL_MS, PENDING_VERSION, removePending, writePending, type PendingBatch } from "../pending.ts";
+import { findMatching, markDone, PENDING_TTL_MS, PENDING_VERSION, removePending, writePending, type PendingBatch } from "../pending.ts";
+import { applyProposal, printConfirmOut, type ConfirmOut } from "./confirm.ts";
 import { loadVault, type Vault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderDecision, renderDuplicate, renderErrors, renderLoggedSummary, renderPendingMessage } from "../summary.ts";
@@ -93,41 +95,29 @@ function parseArgs(argv: string[]): { dryRun: boolean; noSync: boolean; help: bo
   return o;
 }
 
-/**
- * The proposal a batch completes among the matching parked ones: the one whose capture already
- * has records in the vault (an interrupted confirm), else the newest.
- */
-function chooseParked(parked: readonly PendingBatch[], vault: Vault): PendingBatch | undefined {
+/** Among in-progress proposals: the one whose capture already has records in the vault, else the newest. */
+function chooseInProgress(parked: readonly PendingBatch[], vault: Vault): PendingBatch | undefined {
+  const inProgress = parked.filter((p) => p.applying !== undefined);
   const used = new Set<string>();
   for (const l of vault.registryRecords) if (l.record.capture !== undefined) used.add(l.record.capture);
   for (const l of vault.eventRecords) if (l.record.kind === "capture") used.add(l.record.id);
-  return parked.find((p) => p.capture !== undefined && used.has(p.capture)) ?? parked[parked.length - 1];
+  return inProgress.find((p) => p.capture !== undefined && used.has(p.capture)) ?? inProgress[inProgress.length - 1];
 }
 
 /**
- * An earlier proposal still stands for this resend when every decision asked now is one of its
- * own, and each of its decisions not asked any more is a new metric whose note an interrupted
- * `exo confirm` of it already wrote (that confirm resumes from there).
+ * Parks the batch. A message redelivered with the same `dedupe` gets back its live proposal
+ * when that still asks exactly the same; any other matching proposal is void and removed (with
+ * the same `dedupe`: the message was resent with corrections or the vault moved on; without one:
+ * the same sentence dictated again is a new request).
  */
-function stillStands(ctx: Context, old: PendingBatch, decisions: readonly Decision[]): boolean {
-  const oldJson = new Set(old.decisions.map((d) => JSON.stringify(d)));
-  const nowJson = new Set(decisions.map((d) => JSON.stringify(d)));
-  for (const d of nowJson) if (!oldJson.has(d)) return false;
-  return old.decisions.every((d) => nowJson.has(JSON.stringify(d)) || (d.kind === "create_metric" && existsSync(absPath(ctx, metricNotePath(d.metric)))));
-}
-
-/**
- * Parks the batch, or returns the live proposal that still stands for the same message
- * (redelivery). A matching proposal that no longer stands is void and removed; the new one keeps
- * its capture id, so records an interrupted confirm of it wrote still name the capture logged.
- */
-function park(ctx: Context, writer: string, batch: Batch, plan: BatchPlan, now: Date, newId: () => string, parked: readonly PendingBatch[], vault: Vault): PendingBatch {
-  const batchJson = JSON.stringify(batch);
-  for (const old of parked) {
-    if (old.writer === writer && JSON.stringify(old.batch) === batchJson && stillStands(ctx, old, plan.decisions)) return old;
+function park(ctx: Context, writer: string, batch: Batch, plan: BatchPlan, now: Date, newId: () => string, parked: readonly PendingBatch[]): PendingBatch {
+  if (batch.dedupe !== undefined) {
+    const batchJson = JSON.stringify(batch);
+    const decisionsJson = JSON.stringify(plan.decisions);
+    for (const old of parked) {
+      if (old.writer === writer && JSON.stringify(old.batch) === batchJson && JSON.stringify(old.decisions) === decisionsJson) return old;
+    }
   }
-  const inherit = chooseParked(parked, vault)?.capture;
-  // The same message resent with corrections (or the vault moved on): the old proposal is void.
   for (const old of parked) removePending(ctx.gitDir, old.proposal);
   const p: PendingBatch = {
     version: PENDING_VERSION,
@@ -140,7 +130,7 @@ function park(ctx: Context, writer: string, batch: Batch, plan: BatchPlan, now: 
     dedupe: batch.dedupe ?? null,
     batch,
     decisions: plan.decisions,
-    capture: inherit ?? newId(),
+    capture: newId(),
   };
   writePending(ctx.gitDir, p);
   return p;
@@ -181,49 +171,47 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     | { kind: "plan"; plan: BatchPlan }
     | { kind: "pending"; plan: BatchPlan; pending: PendingBatch }
     | { kind: "logged"; plan: BatchPlan; sync: SyncResult }
-    | { kind: "already"; plan: BatchPlan; count: number; sync: SyncResult };
+    | { kind: "completed"; proposal: string; out: ConfirmOut };
 
   const out: Out = await withLock(ctx, async (): Promise<Out> => {
     if (!args.dryRun) await assertWritableRepo(ctx); // refuse before reading or writing anything
-    const vault = loadVault(ctx.root);
     const now = ctx.now();
-    const newId = newIds(ctx);
-    // A proposal parked for this batch: logging it completes the proposal (module comment).
     const parked = args.dryRun ? [] : findMatching(ctx.gitDir, batch, now);
-    const target = chooseParked(parked, vault);
-    const done = (sync: SyncResult) => {
-      if (sync.committed || sync.reason === "nothing-to-commit") for (const p of parked) removePending(ctx.gitDir, p.proposal);
-    };
-    const leftovers = (message: string) =>
-      applyWrite(ctx, { writer, logRecords: [], registryRecords: [], notes: [], message, noSync: args.noSync });
-    if (target?.capture !== undefined && vault.eventRecords.some((l) => l.record.kind === "capture" && l.record.id === target.capture)) {
-      // An interrupted confirm already appended this batch's capture and events.
-      const count = vault.eventRecords.filter((l) => l.record.kind === "event" && l.record.capture === target.capture).length;
-      const res = await leftovers(`metrics: confirm ${target.proposal}, already logged (capture ${target.capture})`);
-      done(res.sync);
-      const plan = planBatch({ batch, vault, writer, defaultTz, now, newId });
-      return { kind: "already", plan, count, sync: res.sync };
+    // An interrupted `exo confirm` of this same request: finish it with confirm's own routine.
+    const inProgress = chooseInProgress(parked, loadVault(ctx.root));
+    if (inProgress !== undefined) {
+      try {
+        const done = await applyProposal(ctx, inProgress, writer, args.noSync);
+        for (const p of parked) if (p.proposal !== inProgress.proposal) removePending(ctx.gitDir, p.proposal);
+        return { kind: "completed", proposal: inProgress.proposal, out: done };
+      } catch (e) {
+        // The registry changed under the interrupted proposal (another clone): it can no longer
+        // be finished. Drop it and treat the batch as a new request below (no resend loop).
+        if (!(e instanceof UsageError) || e.code !== "stale-proposal") throw e;
+        removePending(ctx.gitDir, inProgress.proposal);
+        parked.splice(parked.indexOf(inProgress), 1);
+      }
     }
-    const plan = planBatch({
-      batch,
-      vault,
-      writer,
-      defaultTz: target?.tz ?? defaultTz,
-      now,
-      newId,
-      ...(target === undefined ? {} : { eventNow: new Date(target.event_now), ...(target.capture === undefined ? {} : { captureId: target.capture }) }),
-    });
+    const vault = loadVault(ctx.root);
+    const newId = newIds(ctx);
+    const plan = planBatch({ batch, vault, writer, defaultTz, now, newId });
     if (plan.outcome === "error" || args.dryRun) return { kind: "plan", plan };
     if (plan.outcome === "duplicate") {
-      // Nothing new; still commit what earlier writes left uncommitted (and finish a proposal).
-      const res = await leftovers(
-        target === undefined ? "metrics: commit records left uncommitted by an earlier write" : `metrics: confirm ${target.proposal}, already logged`,
-      );
-      done(res.sync);
+      // Nothing new; still commit what earlier writes left uncommitted. A proposal parked for
+      // this message is answered: the events are in the log.
+      const res = await applyWrite(ctx, {
+        writer,
+        logRecords: [],
+        registryRecords: [],
+        notes: [],
+        message: "metrics: commit records left uncommitted by an earlier write",
+        noSync: args.noSync,
+      });
+      if (res.sync.committed || res.sync.reason === "nothing-to-commit") for (const p of parked) removePending(ctx.gitDir, p.proposal);
       warnIfNotCommitted(ctx, res.sync);
       return { kind: "plan", plan };
     }
-    if (plan.outcome === "pending") return { kind: "pending", plan, pending: park(ctx, writer, batch, plan, now, newId, parked, vault) };
+    if (plan.outcome === "pending") return { kind: "pending", plan, pending: park(ctx, writer, batch, plan, now, newId, parked) };
     const capture = plan.capture;
     if (capture === null) throw new Error("planner returned logged without a capture");
     const res = await applyWrite(ctx, {
@@ -234,17 +222,18 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       message: `metrics: log ${countsPerMetric(plan.records)} (capture ${capture.id})`,
       noSync: args.noSync,
     });
-    done(res.sync);
+    if (res.sync.committed || res.sync.reason === "nothing-to-commit") {
+      // A question parked for this message is answered by this log: with the same dedupe it is
+      // the same message (its confirm now says "already logged"); without one it is just stale.
+      for (const p of parked) {
+        if (batch.dedupe !== undefined) markDone(ctx.gitDir, p, capture.id, plan.records.length, now);
+        else removePending(ctx.gitDir, p.proposal);
+      }
+    }
     return { kind: "logged", plan, sync: res.sync };
   });
 
-  if (out.kind === "already") {
-    warnIfNotCommitted(ctx, out.sync);
-    const message = renderDuplicate(out.count, batch.dedupe);
-    if (ctx.json) ctx.printJson({ status: "duplicate", message });
-    else ctx.print(message);
-    return 0;
-  }
+  if (out.kind === "completed") return printConfirmOut(ctx, out.out, out.proposal);
 
   const plan = out.plan;
   const lookup = metricLookup(plan);
