@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import initSqlJs from "sql.js";
+import { loadSqlWasm } from "./helpers/wasm.ts";
 
 test("sql.js loads and reports sqlite >= 3.46", async () => {
-  const wasmPath = fileURLToPath(import.meta.resolve("sql.js/dist/sql-wasm.wasm"));
-  const wasmBinary = readFileSync(wasmPath);
-  const SQL = await initSqlJs({ wasmBinary });
+  const SQL = await initSqlJs({ wasmBinary: loadSqlWasm(), useOldExtensionFunctions: false });
   const db = new SQL.Database();
   try {
     const result = db.exec("select sqlite_version()");
