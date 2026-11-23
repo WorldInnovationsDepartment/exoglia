@@ -38,11 +38,7 @@ describe("exo binary", () => {
     expect(readFileSync(MAIN_TS, "utf8").split("\n")[0]).toBe("#!/usr/bin/env bun");
   });
 
-  test("a stub command exits 2 with 'not implemented'; outside a vault exits 2", () => {
-    const d = repo();
-    const r = Bun.spawnSync(["bun", MAIN_TS, "--vault", d, "status"]);
-    expect(r.exitCode).toBe(2);
-    expect(r.stderr.toString()).toBe("exo status: not implemented\n");
+  test("outside a vault a command exits 2 with a not-a-vault error", () => {
     const outside = Bun.spawnSync(["bun", MAIN_TS, "--json", "check"], { cwd: realpathSync(tempDir()) });
     expect(outside.exitCode).toBe(2);
     expect(JSON.parse(outside.stdout.toString())).toMatchObject({ status: "error", error: "environment", code: "not-a-vault" });
@@ -74,17 +70,12 @@ describe("dispatch", () => {
     expect((await capture(["toString"])).code).toBe(1); // no prototype lookups
   });
 
-  test("every command has its own module exporting run(); each stub says not implemented and returns 2", async () => {
-    const d = repo();
+  test("every command has its own module exporting run()", async () => {
     const names = Object.keys(COMMANDS).sort();
     expect(names).toEqual(["check", "confirm", "entities", "fix", "hooks", "import", "log", "metrics", "query", "status", "undo"]);
     for (const name of names) {
       const mod = await COMMANDS[name]!();
       expect(typeof mod.run).toBe("function");
-      const r = await capture(["--vault", d, name]);
-      expect(r.code).toBe(2);
-      const label = name === "hooks" ? "hooks install" : name === "import" ? "import wetware" : name;
-      expect(r.stderr).toBe(`exo ${label}: not implemented\n`);
     }
   });
 
