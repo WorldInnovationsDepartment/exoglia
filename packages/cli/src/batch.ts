@@ -775,23 +775,13 @@ export function planBatch(input: PlanInput): BatchPlan {
       const key = `${e.metric}\u0000${e.date}`;
       let session = batchSessions.get(key);
       if (session === undefined) {
-        for (const x of vault.log.events) if (x.metric === e.metric && x.date === e.date && x.session !== undefined) session = x.session;
+        session = existingSession(vault.log.events, e.metric, e.date);
         session ??= errors.length === 0 ? input.newId() : undefined;
         if (session !== undefined) batchSessions.set(key, session);
       }
       if (session !== undefined) e.session = session;
       if (e.attrs.set_index === undefined || e.attrs.set_index === null) {
-        const kind = def.entity;
-        const ent = kind === null ? undefined : e.attrs[kind];
-        const same = (a: Record<string, unknown>): boolean => {
-          const v = kind === null ? undefined : a[kind];
-          if (typeof v === "string" && typeof ent === "string") return fold(v) === fold(ent);
-          return (v === undefined || v === null) && (ent === undefined || ent === null);
-        };
-        const n =
-          vault.log.events.filter((x) => x.metric === e.metric && x.date === e.date && same(x.attrs)).length +
-          done.filter((x) => x.metric === e.metric && x.date === e.date && same(x.attrs)).length;
-        e.attrs = orderSetAttrs(e.attrs, kind, n + 1);
+        e.attrs = withNextSetIndex(e, def.entity, [...vault.log.events, ...done]);
       }
     }
     done.push(e);
@@ -851,6 +841,35 @@ function metricSuggest(s: Suggest | undefined): MetricSuggestion | undefined {
   if (s.entity !== undefined) out.entity = s.entity;
   if (s.aliases !== undefined) out.aliases = s.aliases;
   return out;
+}
+
+/**
+ * The session of the sets of `metric` on `date` (README "Sessions and set index"): that of the
+ * latest event among `events` (resolved, ordered by ts then id) with that metric and date, if any.
+ */
+export function existingSession(events: readonly EventRecord[], metric: string, date: string): string | undefined {
+  let session: string | undefined;
+  for (const x of events) if (x.metric === metric && x.date === date && x.session !== undefined) session = x.session;
+  return session;
+}
+
+/**
+ * `e.attrs` with `set_index` set to 1 + the number of events among `others` with the same metric,
+ * date and entity (the entity attribute `kind`, compared folded), ordered entity first.
+ */
+export function withNextSetIndex(
+  e: { metric: string; date: string; attrs: Record<string, unknown> },
+  kind: string | null,
+  others: readonly { metric: string; date: string; attrs: Record<string, unknown> }[],
+): Record<string, unknown> {
+  const ent = kind === null ? undefined : e.attrs[kind];
+  const same = (a: Record<string, unknown>): boolean => {
+    const v = kind === null ? undefined : a[kind];
+    if (typeof v === "string" && typeof ent === "string") return fold(v) === fold(ent);
+    return (v === undefined || v === null) && (ent === undefined || ent === null);
+  };
+  const n = others.filter((x) => x.metric === e.metric && x.date === e.date && same(x.attrs)).length;
+  return orderSetAttrs(e.attrs, kind, n + 1);
 }
 
 /** `{exercise, set_index, ...rest}`: the entity first, then the assigned set index. */

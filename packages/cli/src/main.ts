@@ -47,11 +47,11 @@ Commands:
   confirm <proposal-id> [--no-sync]               apply a parked batch
   undo <capture-id|last> [--text "..."] [--no-sync]
   fix <event-id> key=value... [--text "..."] [--no-sync]
-  query "<sql>" [--limit N]                       read-only SQL over the resolved views
+  query "<sql>" [--limit N] [--timeout <seconds>] read-only SQL over the resolved views
   status [--period week|month]                    progress against goals
   check [--staged] [--strict]                     validate event and registry files
   hooks install [--force]                         install the pre-commit hook
-  import wetware <export.json> [--dry-run] [--no-sync]
+  import wetware <export.json> [--dry-run] [--no-sync] [--map "<name>=<metric id>"]...
   metrics                                         list metrics
   entities [--metric <id>]                        list entities
 

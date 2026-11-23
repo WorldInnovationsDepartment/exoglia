@@ -84,6 +84,143 @@ describe("1. a name that matches several entities exactly", () => {
   });
 });
 
+/** A learned alias record, as another clone would have written it. */
+function aliasLine(src: string, alias: string, metric: string, entity?: { kind: string; name: string }): string {
+  return JSON.stringify({
+    kind: "alias",
+    id: rid(),
+    recorded_at: "2026-11-02T00:00:00.000Z",
+    src,
+    alias,
+    metric,
+    ...(entity === undefined ? {} : { entity_kind: entity.kind, name: entity.name }),
+  });
+}
+
+describe("1b. a name two clones each taught a different answer", () => {
+  test("confirming an entity name removes the other learned alias; the name then resolves at once", async () => {
+    const v = makeVault();
+    // Two writers declared the exercises and, before they synced, each learned "press" differently.
+    v.write("Metrics/registry/mac.jsonl", `${entityLine("mac", { name: "bench press" })}\n${aliasLine("mac", "press", "gym.set", { kind: "exercise", name: "bench press" })}\n`);
+    v.write(
+      "Metrics/registry/phone.jsonl",
+      `${entityLine("phone", { name: "overhead press" })}\n${aliasLine("phone", "Press", "gym.set", { kind: "exercise", name: "overhead press" })}\n`,
+    );
+    v.git(["add", "-A"]);
+    v.git(["commit", "-q", "-m", "seed registry"]);
+    const before = await v.exo(["check"]);
+    expect(before.stdout).toContain("alias-conflict");
+
+    const r = await log(v, { text: "press 5x40", events: [set("press", 5, 40, { same_as: "overhead press" })] });
+    expect(decisionLines(r.stdout)).toEqual(['1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "overhead press"?']);
+    const macBefore = v.lines("Metrics/registry/mac.jsonl").length;
+    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    expect(c.stderr).toBe("");
+    expect(c.code).toBe(0);
+    expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["overhead press"]);
+    // The alias for "overhead press" is already in effect (the phone taught it), so this writer's
+    // file gains only one alias-removed for the other target, with an id after the alias it removes.
+    const added = v.lines("Metrics/registry/mac.jsonl").slice(macBefore);
+    expect(added).toEqual([expect.objectContaining({ kind: "alias-removed", alias: "press", metric: "gym.set", entity_kind: "exercise", name: "bench press" })]);
+    const removedAlias = v.lines("Metrics/registry/mac.jsonl").find((l) => l.kind === "alias")!;
+    expect(String(added[0]!.id) > String(removedAlias.id)).toBe(true);
+    // The phone's file is untouched.
+    expect(v.lines("Metrics/registry/phone.jsonl")).toHaveLength(2);
+
+    const again = await log(v, { text: "press 5x42", events: [set("press", 5, 42)] });
+    expect(again.stdout).toStartWith("Logged 1 event");
+    expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["overhead press", "overhead press"]);
+    const after = await v.exo(["check"]);
+    expect(after.stdout).not.toContain("alias-conflict");
+    expect(after.code).toBe(0);
+  });
+
+  test("when no learned alias points at the answer, confirm learns it and removes the others", async () => {
+    const v = makeVault();
+    // Two exercises declare "press"; two others were taught "press" on two other clones.
+    v.write(
+      "Metrics/registry/mac.jsonl",
+      `${[
+        entityLine("mac", { name: "bench press", aliases: ["press"] }),
+        entityLine("mac", { name: "overhead press", aliases: ["press"] }),
+        entityLine("mac", { name: "leg press" }),
+        entityLine("mac", { name: "hack squat" }),
+      ].join("\n")}\n`,
+    );
+    v.write("Metrics/registry/phone.jsonl", `${aliasLine("phone", "press", "gym.set", { kind: "exercise", name: "leg press" })}\n`);
+    v.write("Metrics/registry/pad.jsonl", `${aliasLine("pad", "press", "gym.set", { kind: "exercise", name: "hack squat" })}\n`);
+    v.git(["add", "-A"]);
+    v.git(["commit", "-q", "-m", "seed registry"]);
+
+    const r = await log(v, { text: "press 5x100", events: [set("press", 5, 100)] });
+    expect(decisionLines(r.stdout)[0]).toContain('did you mean "bench press"?');
+    const macBefore = v.lines("Metrics/registry/mac.jsonl").length;
+    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    expect(c.stderr).toBe("");
+    expect(c.code).toBe(0);
+    expect(c.stdout).toContain('Learned: "press" = "bench press" (gym.set exercise)');
+    const added = v.lines("Metrics/registry/mac.jsonl").slice(macBefore);
+    expect(added.map((l) => [l.kind, l.alias, l.name])).toEqual([
+      ["alias", "press", "bench press"],
+      ["alias-removed", "press", "leg press"],
+      ["alias-removed", "press", "hack squat"],
+    ]);
+    expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["bench press"]);
+    const again = await log(v, { text: "press 5x110", events: [set("press", 5, 110)] });
+    expect(again.stdout).toStartWith("Logged 1 event");
+    expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["bench press", "bench press"]);
+  });
+
+  test("a metric name two clones taught differently: confirm removes the other learned alias", async () => {
+    const v = makeVault();
+    v.write("Metrics/registry/mac.jsonl", `${aliasLine("mac", "fight", "sport.boxing")}\n`);
+    v.write("Metrics/registry/phone.jsonl", `${aliasLine("phone", "fight", "sport.basketball")}\n`);
+    v.git(["add", "-A"]);
+    v.git(["commit", "-q", "-m", "seed registry"]);
+    expect((await v.exo(["check"])).stdout).toContain("alias-conflict");
+
+    const r = await log(v, { text: "fight 30", events: [{ name: "fight", value: 30, unit: "min", same_as: "basketball" }] });
+    expect(decisionLines(r.stdout)).toHaveLength(1);
+    expect(decisionLines(r.stdout)[0]).toContain("sport.basketball");
+    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    expect(c.stderr).toBe("");
+    expect(c.code).toBe(0);
+    expect(events(v).map((e) => e.metric)).toEqual(["sport.basketball"]);
+    const mac = v.lines("Metrics/registry/mac.jsonl");
+    expect(mac.slice(1)).toEqual([expect.objectContaining({ kind: "alias-removed", alias: "fight", metric: "sport.boxing" })]);
+    expect(mac[1]).not.toHaveProperty("entity_kind");
+
+    const again = await log(v, { text: "fight 20", events: [{ name: "fight", value: 20, unit: "min" }] });
+    expect(again.stdout).toStartWith("Logged 1 event");
+    expect(events(v).map((e) => e.metric)).toEqual(["sport.basketball", "sport.basketball"]);
+    const after = await v.exo(["check"]);
+    expect(after.stdout).not.toContain("alias-conflict");
+  });
+
+  test("declared aliases that still conflict are still reported, but the name resolves", async () => {
+    const v = makeVault();
+    // Both exercises declare "press", and each clone learned it for a different one.
+    v.write("Metrics/registry/mac.jsonl", `${[entityLine("mac", { name: "bench press", aliases: ["press"] }), entityLine("mac", { name: "overhead press", aliases: ["press"] })].join("\n")}\n`);
+    v.write(
+      "Metrics/registry/phone.jsonl",
+      `${aliasLine("phone", "press", "gym.set", { kind: "exercise", name: "bench press" })}\n${aliasLine("phone", "press", "gym.set", { kind: "exercise", name: "overhead press" })}\n`,
+    );
+    v.git(["add", "-A"]);
+    v.git(["commit", "-q", "-m", "seed registry"]);
+    const r = await log(v, { text: "press 5x40", events: [set("press", 5, 40)] });
+    expect(decisionLines(r.stdout)).toEqual(['1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?']);
+    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    expect(c.stderr).toBe("");
+    expect(c.code).toBe(0);
+    expect(v.lines("Metrics/registry/mac.jsonl").slice(2)).toEqual([expect.objectContaining({ kind: "alias-removed", name: "overhead press" })]);
+    const again = await log(v, { text: "press 5x42", events: [set("press", 5, 42)] });
+    expect(again.stdout).toStartWith("Logged 1 event");
+    expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["bench press", "bench press"]);
+    // The declared aliases cannot be removed and still conflict.
+    expect((await v.exo(["check"])).stdout).toContain("alias-conflict");
+  });
+});
+
 describe("2. a new name close to an existing one", () => {
   test('"triceps curl": question, then create: true proposes it, confirm creates it; "biceps curl" is untouched', async () => {
     const v = makeVault();

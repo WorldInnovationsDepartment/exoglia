@@ -192,6 +192,25 @@ test("a torn line is skipped and reported; the other rows still answer", async (
   }
 });
 
+test("the warning says \"skipped\" only when a line was left out (query, status, metrics, entities)", async () => {
+  const { serializeRecords } = await import("@exoglia/core");
+  const FILE = "Metrics/events/2026-11/mac.jsonl";
+  const torn = makeVault();
+  torn.write(FILE, serializeRecords([ev({ metric: "sport.boxing", date: "2026-11-23", value: 40 })]) + "{torn\n");
+  // A missing final newline: the last line is still read.
+  const unterminated = makeVault();
+  unterminated.write(FILE, serializeRecords([ev({ metric: "sport.boxing", date: "2026-11-23", value: 40 }), ev({ metric: "sport.boxing", date: "2026-11-24", value: 50 })]).replace(/\n$/, ""));
+  for (const args of [["query", "select value from events order by ts"], ["status"], ["metrics"], ["entities"]]) {
+    const a = await torn.exo(args);
+    expect(a.code).toBe(0);
+    expect(a.stderr).toMatch(new RegExp(`^warning: ${FILE}:2: invalid JSON \\(.*\\) \\(skipped; run \`exo check\` for details\\)\n$`));
+    const b = await unterminated.exo(args);
+    expect(b.code).toBe(0);
+    expect(b.stderr).toBe(`warning: ${FILE}:2: file does not end with a newline (run \`exo check\` for details)\n`);
+  }
+  expect((await unterminated.exo(["query", "select value from events order by ts"])).stdout).toBe("| value |\n| --- |\n| 40 |\n| 50 |\n");
+});
+
 test("corrected and deleted events: query sees the corrected value and not the deleted event", async () => {
   const v = makeVault();
   const a = ev({ metric: "sport.boxing", date: "2026-11-23", value: 60 });

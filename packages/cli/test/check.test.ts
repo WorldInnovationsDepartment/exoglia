@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { buildReport, checkFileContent, classifyPath, formatReport } from "../src/checker.ts";
-import { cleanupTemps } from "./helpers/repo.ts";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { cleanupTemps, configure, git, MAIN_TS, tempDir } from "./helpers/repo.ts";
 import { makeVault, type ExoRun, type TestVault } from "./helpers/vault.ts";
 
 afterAll(cleanupTemps);
@@ -381,6 +383,85 @@ describe("exo check --staged", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+
+describe("exo check --staged in a vault that is a subdirectory of a larger repository", () => {
+  const FIXTURE = resolve(import.meta.dir, "..", "..", "..", "fixtures", "vault");
+  const FILE = "Metrics/events/2026-11/mac.jsonl";
+
+  /** fixtures/vault copied to <tmp>/outer/<sub> (sub "" = the vault is the top level), `git init`ed. */
+  function outerRepo(sub: string, commit: boolean): { top: string; vault: string } {
+    const top = join(tempDir("exo-outer-"), "outer");
+    const vault = sub === "" ? top : join(top, sub);
+    cpSync(FIXTURE, vault, { recursive: true });
+    git(top, ["init", "-q", "-b", "main"]);
+    configure(top, "tester");
+    if (sub !== "") writeFileSync(join(top, "README.md"), "outer\n");
+    if (commit) {
+      git(top, ["add", "-A"]);
+      git(top, ["commit", "-q", "-m", "seed"]);
+    }
+    return { top, vault };
+  }
+  async function exo(vault: string, args: string[]): Promise<ExoRun> {
+    const p = Bun.spawn(["bun", MAIN_TS, "--vault", vault, ...args], { env: { ...process.env, EXO_NOW: "2026-11-23T10:00:00.000Z" }, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    let json: unknown;
+    try {
+      json = JSON.parse(stdout);
+    } catch {
+      json = undefined;
+    }
+    return { code, stdout, stderr, json };
+  }
+  const lineCount = (vault: string) => readFileSync(join(vault, FILE), "utf8").split("\n").length - 1;
+
+  for (const [label, sub] of [
+    ["a subdirectory", "vault"],
+    ["two levels down", "notes/my vault"],
+    ["the top level (as before)", ""],
+  ] as const) {
+    test(`${label}: a staged garbage line fails with the vault-relative file and line`, async () => {
+      const { top, vault } = outerRepo(sub, false);
+      const n = lineCount(vault);
+      writeFileSync(join(vault, FILE), readFileSync(join(vault, FILE), "utf8") + "garbage\n");
+      git(top, ["add", "-A"]);
+      expect((await exo(vault, ["check"])).code).toBe(1);
+      const r = await exo(vault, ["check", "--staged"]);
+      expect(r.stdout).toContain(`error   ${FILE}:${n + 1} invalid-json`);
+      expect(r.code).toBe(1);
+      const j = await exo(vault, ["--json", "check", "--staged"]);
+      expect((j.json as { files: number }).files).toBe(5); // every event and registry file of the vault (all new)
+    });
+
+    test(`${label}: a valid appended line passes; HEAD is read from the right path`, async () => {
+      const { top, vault } = outerRepo(sub, true);
+      const text = readFileSync(join(vault, FILE), "utf8");
+      const last = JSON.parse(text.trimEnd().split("\n").at(-1)!) as Record<string, unknown>;
+      writeFileSync(join(vault, FILE), text + JSON.stringify({ kind: "capture", id: "01M83RDET0JYHKNJ8B8FFV1NJZ", recorded_at: "2026-11-23T09:00:00.000Z", src: last.src, text: "x" }) + "\n");
+      git(top, ["add", "-A"]);
+      const r = await exo(vault, ["check", "--staged"]);
+      expect(r.stdout).toContain("ok: 0 errors, 0 warnings, 1 file checked");
+      expect(r.code).toBe(0);
+      // An edited (not appended) line is still caught against HEAD.
+      writeFileSync(join(vault, FILE), text.replace("boxing 90 min", "boxing 80 min"));
+      git(top, ["add", "-A"]);
+      const e = await exo(vault, ["--json", "check", "--staged"]);
+      expect(e.code).toBe(1);
+      expect((e.json as { errors: { file: string; code: string }[] }).errors).toEqual([expect.objectContaining({ file: FILE, code: "not-append-only" })]);
+    });
+  }
+
+  test("staged files outside this vault are not checked", async () => {
+    const { top } = outerRepo("vault", true);
+    const other = join(top, "other");
+    cpSync(FIXTURE, other, { recursive: true });
+    writeFileSync(join(other, FILE), "garbage\n");
+    git(top, ["add", "-A"]);
+    const r = await exo(join(top, "vault"), ["check", "--staged"]);
+    expect(r.stdout).toContain("Nothing to check");
+    expect(r.code).toBe(0);
+  });
+});
 
 describe("exo check --staged: only appends", () => {
   const line = (n: number, over: Rec = {}) => JSON.stringify(ev(n, over)) + "\n";

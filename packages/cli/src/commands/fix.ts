@@ -3,18 +3,19 @@
 // Inside ONE locked section: load the vault, take the LIVE version of the event, apply the
 // changes, validate the result with the same function a new event goes through
 // (validateEventFields), and append ONE `supersede` record carrying the full corrected event
-// (same id, recorded_at, src, session, capture and dedupe_key as the original; `date` recomputed).
+// (same id, recorded_at, src, capture and dedupe_key as the original; `date` recomputed, and for
+// a set moved to another day, metric or exercise, `session` and `set_index` re-derived).
 // The record goes to THIS clone's writer file, whoever wrote the event. Nothing is edited.
 
-import { buildCapture, buildEvent, buildSupersede, createUlidFactory, isUlid, ulidTime, type EventRecord, type Result } from "@exoglia/core";
+import { buildCapture, buildEvent, buildSupersede, fold, isUlid, type EventRecord, type Result } from "@exoglia/core";
 import type { LogRecord } from "@exoglia/core";
-import { validateEventFields, type BatchError } from "../batch.ts";
+import { existingSession, validateEventFields, withNextSetIndex, type BatchError } from "../batch.ts";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
-import { applyWrite, assertWritableRepo, warnIfNotCommitted } from "../write.ts";
+import { applyWrite, assertWritableRepo, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
 const USAGE = `Usage: exo fix <event-id> key=value… [--text "<user message>"] [--no-sync]
@@ -41,21 +42,21 @@ function parseArgs(argv: string[]): Args {
     else if (a === "--help" || a === "-h") o.help = true;
     else if (a === "--text") {
       const v = argv[++i];
-      if (v === undefined) throw new UsageError(`exo fix: --text needs a value\n${USAGE}`);
+      if (v === undefined) throw new UsageError(`fix: --text needs a value\n${USAGE}`);
       o.text = v;
     } else if (a.startsWith("--text=")) o.text = a.slice("--text=".length);
-    else if (a.startsWith("--")) throw new UsageError(`exo fix: unknown option ${JSON.stringify(a)}\n${USAGE}`);
+    else if (a.startsWith("--")) throw new UsageError(`fix: unknown option ${JSON.stringify(a)}\n${USAGE}`);
     else if (o.id === undefined) o.id = a;
     else {
       const eq = a.indexOf("=");
-      if (eq <= 0) throw new UsageError(`exo fix: ${JSON.stringify(a)} is not key=value\n${USAGE}`);
+      if (eq <= 0) throw new UsageError(`fix: ${JSON.stringify(a)} is not key=value\n${USAGE}`);
       const key = a.slice(0, eq);
-      if (seen.has(key)) throw new UsageError(`exo fix: key ${JSON.stringify(key)} is given more than once`);
+      if (seen.has(key)) throw new UsageError(`fix: key ${JSON.stringify(key)} is given more than once`);
       seen.add(key);
       o.pairs.push({ key, raw: a.slice(eq + 1) });
     }
   }
-  if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`exo fix: --text must not be empty\n${USAGE}`);
+  if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`fix: --text must not be empty\n${USAGE}`);
   return o;
 }
 
@@ -102,6 +103,7 @@ function diff(a: EventRecord, b: EventRecord): Change[] {
   push("value", a.value, b.value);
   push("at", a.ts, b.ts);
   push("date", a.date, b.date);
+  push("session", a.session, b.session);
   const keys = [...new Set([...Object.keys(a.attrs), ...Object.keys(b.attrs)])].sort();
   for (const k of keys) push(k, a.attrs[k], b.attrs[k]);
   return out;
@@ -119,10 +121,10 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     ctx.print(USAGE);
     return 0;
   }
-  if (args.id === undefined) throw new UsageError(`exo fix needs an event id\n${USAGE}`);
-  if (args.pairs.length === 0) throw new UsageError(`exo fix needs at least one key=value\n${USAGE}`);
+  if (args.id === undefined) throw new UsageError(`fix needs an event id\n${USAGE}`);
+  if (args.pairs.length === 0) throw new UsageError(`fix needs at least one key=value\n${USAGE}`);
   const id = args.id;
-  if (!isUlid(id)) throw new UsageError(`exo fix: ${JSON.stringify(id)} is not an event id`);
+  if (!isUlid(id)) throw new UsageError(`fix: ${JSON.stringify(id)} is not an event id`);
 
   // Interpret the pairs (no vault needed).
   let value: number | undefined;
@@ -133,10 +135,10 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   for (const { key, raw } of args.pairs) {
     if (key === "value") {
       const n = raw.trim() === "" ? Number.NaN : Number(raw);
-      if (!Number.isFinite(n)) throw new UsageError(`exo fix: value must be a number, got ${JSON.stringify(raw)}`);
+      if (!Number.isFinite(n)) throw new UsageError(`fix: value must be a number, got ${JSON.stringify(raw)}`);
       value = n;
     } else if (key === "unit" || key === "at" || key === "metric") {
-      if (raw.trim() === "") throw new UsageError(`exo fix: ${key}= needs a value`);
+      if (raw.trim() === "") throw new UsageError(`fix: ${key}= needs a value`);
       if (key === "unit") unit = raw.trim();
       else if (key === "at") at = raw.trim();
       else metric = raw.trim();
@@ -144,7 +146,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       throw new Error("unreachable");
     } else attrChanges.set(key, raw === "" ? undefined : parseAttrValue(raw));
   }
-  if (unit !== undefined && value === undefined) throw new UsageError("exo fix: unit needs a value (unit=… only says how to read value=…)");
+  if (unit !== undefined && value === undefined) throw new UsageError("fix: unit needs a value (unit=… only says how to read value=…)");
 
   const writer = await ctx.writerId();
 
@@ -154,9 +156,9 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     const log = vault.log;
     const cur = log.eventById.get(id);
     if (cur === undefined) {
-      if (log.deletedIds.has(id)) throw new UsageError(`exo fix: event ${id} was deleted (undone); nothing to fix`);
-      if (log.captureById.has(id)) throw new UsageError(`exo fix: ${id} is a capture, not an event; fix its events one by one`);
-      throw new UsageError(`exo fix: no live event ${id}`);
+      if (log.deletedIds.has(id)) throw new UsageError(`fix: event ${id} was deleted (undone); nothing to fix`);
+      if (log.captureById.has(id)) throw new UsageError(`fix: ${id} is a capture, not an event; fix its events one by one`);
+      throw new UsageError(`fix: no live event ${id}`);
     }
 
     const attrs: Record<string, unknown> = { ...cur.attrs };
@@ -175,6 +177,26 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     if (!checked.ok) return { kind: "invalid", errors: checked.errors };
     const f = checked.value;
 
+    // A set that ends up on another day, under another metric or exercise joins that day's
+    // session and continues its set index, by the rules of `exo log` (README "Sessions and set
+    // index"); an explicit set_index= in this command wins.
+    let session = cur.session;
+    let fixedAttrs = f.attrs;
+    const def = vault.registry.metric(f.metric);
+    if (def?.value_type === "set") {
+      const kind = def.entity;
+      const entityOf = (a: Record<string, unknown>) => {
+        const v = kind === null ? undefined : a[kind];
+        return typeof v === "string" ? fold(v) : v;
+      };
+      const moved = f.metric !== cur.metric || f.date !== cur.date;
+      if (moved || entityOf(f.attrs) !== entityOf(cur.attrs)) {
+        const others = log.events.filter((x) => x.id !== cur.id);
+        if (moved) session = existingSession(others, f.metric, f.date) ?? newIds(ctx)();
+        if (!attrChanges.has("set_index")) fixedAttrs = withNextSetIndex({ metric: f.metric, date: f.date, attrs: f.attrs }, kind, others);
+      }
+    }
+
     const corrected = must(
       buildEvent({
         id: cur.id,
@@ -182,25 +204,25 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
         tz: f.tz,
         recorded_at: cur.recorded_at,
         metric: f.metric,
-        attrs: f.attrs,
+        attrs: fixedAttrs,
         src: cur.src,
         ...(f.value !== undefined ? { value: f.value } : {}),
-        ...(cur.session !== undefined ? { session: cur.session } : {}),
+        ...(session !== undefined ? { session } : {}),
         ...(cur.capture !== undefined ? { capture: cur.capture } : {}),
         ...(cur.dedupe_key !== undefined ? { dedupe_key: cur.dedupe_key } : {}),
       }),
       "corrected event",
     );
     const changes = diff(cur, corrected);
-    if (changes.length === 0) throw new UsageError(`exo fix: nothing to change; event ${id} already has these values`);
+    if (changes.length === 0) throw new UsageError(`fix: nothing to change; event ${id} already has these values`);
 
     const now = ctx.now();
     const recordedAt = now.toISOString();
-    // The supersede with the greatest id wins, and ids minted by two processes in the same
-    // millisecond are unordered: mint from the millisecond after the newest earlier supersede.
-    let floor = 0;
-    for (const l of vault.eventRecords) if (l.record.kind === "supersede" && l.record.target === id) floor = Math.max(floor, ulidTime(l.record.id) + 1);
-    const newId = createUlidFactory({ now: () => Math.max(now.getTime(), floor) });
+    // The supersede with the greatest id wins: mint from after the newest earlier supersede.
+    const newId = idsAfter(
+      now,
+      vault.eventRecords.flatMap((l) => (l.record.kind === "supersede" && l.record.target === id ? [l.record.id] : [])),
+    );
     const logRecords: LogRecord[] = [];
     let capture: string | undefined;
     if (args.text !== undefined) {
@@ -223,7 +245,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
 
   if (out.kind === "invalid") {
     if (ctx.json) ctx.printJson({ status: "error", errors: out.errors });
-    else ctx.warn([`exo fix: the corrected event is invalid (${out.errors.length} ${out.errors.length === 1 ? "problem" : "problems"}). Nothing written.`, ...out.errors.map((e) => `- ${e.message}`)].join("\n"));
+    else ctx.warn([`exo: fix: the corrected event is invalid (${out.errors.length} ${out.errors.length === 1 ? "problem" : "problems"}). Nothing written.`, ...out.errors.map((e) => `- ${e.message}`)].join("\n"));
     return 1;
   }
   warnIfNotCommitted(ctx, out.sync);

@@ -323,3 +323,82 @@ describe("exo fix", () => {
     });
   });
 });
+
+describe("exo fix re-derives session and set_index of a set that moves (README \"Sessions and set index\")", () => {
+  const set = (exercise: string, reps: number, at: string) => ({ metric: "gym.set", attrs: { exercise, reps, kg: 50 }, at });
+  /** 2026-11-21: bench ×2 and dips ×1 (one session); 2026-11-23: bench ×1 (another session). */
+  async function twoDays(): Promise<{ v: TestVault; sat: Rec[]; mon: Rec }> {
+    const v = makeVault();
+    seedEntities(v, ["bench press", "dips"]);
+    expect((await log(v, { text: "saturday", events: [set("bench press", 10, "2026-11-21T10:00"), set("bench press", 8, "2026-11-21T10:10"), set("dips", 12, "2026-11-21T10:20")] })).code).toBe(0);
+    expect((await log(v, { text: "monday", events: [set("bench press", 6, "2026-11-23T09:00")] })).code).toBe(0);
+    const evs = eventsOf(v);
+    expect(new Set(evs.slice(0, 3).map((e) => e.session)).size).toBe(1);
+    expect(evs[3]!.session).not.toBe(evs[0]!.session);
+    return { v, sat: evs.slice(0, 3), mon: evs[3]! };
+  }
+  const lastFixed = (v: TestVault) => v.lines(EVENTS).filter((l) => l.kind === "supersede").at(-1)!.event as Rec;
+
+  test("moved to a day that already has sets: joins that session, the index continues", async () => {
+    const { v, sat, mon } = await twoDays();
+    const r = await v.exo(["fix", mon.id as string, "at=2026-11-21T11:00"]);
+    expect(r.stderr).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe(
+      [
+        `Fixed event ${mon.id} · gym.set`,
+        "  at: 2026-11-23T07:00:00.000Z → 2026-11-21T09:00:00.000Z",
+        "  date: 2026-11-23 → 2026-11-21",
+        `  session: ${mon.session} → ${sat[0]!.session}`,
+        "  set_index: 1 → 3",
+        "Stored locally; push pending (no-sync).",
+        "",
+      ].join("\n"),
+    );
+    expect(lastFixed(v)).toMatchObject({ session: sat[0]!.session, attrs: { exercise: "bench press", set_index: 3, reps: 6, kg: 50 } });
+    await check(v);
+  });
+
+  test("moved to a day without sets: a new session, index 1; --json lists the derived changes", async () => {
+    const { v, sat } = await twoDays();
+    const r = await v.exo(["fix", sat[1]!.id as string, "at=2026-11-20", "--json"]);
+    expect(r.code).toBe(0);
+    const fixed = lastFixed(v);
+    expect(typeof fixed.session).toBe("string");
+    expect([sat[0]!.session, undefined]).not.toContain(fixed.session);
+    expect((fixed.attrs as Rec).set_index).toBe(1);
+    expect((r.json as { changes: unknown[] }).changes).toEqual([
+      { field: "at", from: "2026-11-21T08:10:00.000Z", to: "2026-11-20T10:00:00.000Z" },
+      { field: "date", from: "2026-11-21", to: "2026-11-20" },
+      { field: "session", from: sat[1]!.session, to: fixed.session },
+      { field: "set_index", from: 2, to: 1 },
+    ]);
+    await check(v);
+  });
+
+  test("changing only kg leaves session and set_index alone", async () => {
+    const { v, sat } = await twoDays();
+    const r = await v.exo(["fix", sat[1]!.id as string, "kg=55"]);
+    expect(r.stdout).toBe([`Fixed event ${sat[1]!.id} · gym.set`, "  kg: 50 → 55", "Stored locally; push pending (no-sync).", ""].join("\n"));
+    expect(lastFixed(v)).toMatchObject({ session: sat[1]!.session, attrs: { set_index: 2, kg: 55 } });
+  });
+
+  test("changing the exercise on the same day re-derives the index for the new exercise; the session stays", async () => {
+    const { v, sat } = await twoDays();
+    const r = await v.exo(["fix", sat[0]!.id as string, "exercise=dips"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe([`Fixed event ${sat[0]!.id} · gym.set`, "  exercise: bench press → dips", "  set_index: 1 → 2", "Stored locally; push pending (no-sync).", ""].join("\n"));
+    expect(lastFixed(v)).toMatchObject({ session: sat[0]!.session, attrs: { exercise: "dips", set_index: 2 } });
+    // The other bench set becomes dips too: dips now has two other sets that day.
+    expect((await v.exo(["fix", sat[1]!.id as string, "exercise=dips"])).code).toBe(0);
+    expect(lastFixed(v)).toMatchObject({ session: sat[1]!.session, attrs: { exercise: "dips", set_index: 3 } });
+  });
+
+  test("an explicit set_index= in the same command wins", async () => {
+    const { v, sat, mon } = await twoDays();
+    const r = await v.exo(["fix", mon.id as string, "at=2026-11-21T11:00", "set_index=7"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("  set_index: 1 → 7");
+    expect(lastFixed(v)).toMatchObject({ session: sat[0]!.session, attrs: { set_index: 7 } });
+  });
+});

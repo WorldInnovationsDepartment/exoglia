@@ -3,7 +3,7 @@
 import { formatMarkdownTable } from "@exoglia/core";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
-import { loadVault } from "../store.ts";
+import { loadVault, readerWarning } from "../store.ts";
 
 export const HELP = `Usage: exo metrics [--json]
 
@@ -16,10 +16,10 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       ctx.print(HELP);
       return 0;
     }
-    throw new UsageError(a.startsWith("-") ? `unknown option ${a} for exo metrics` : `exo metrics takes no arguments, got "${a}"`);
+    throw new UsageError(a.startsWith("-") ? `unknown option ${a} for exo metrics` : `metrics takes no arguments, got "${a}"`);
   }
   const vault = loadVault(ctx.root);
-  for (const p of vault.problems) ctx.warn(`warning: ${p.message} (skipped; run \`exo check\` for details)`);
+  for (const p of vault.problems) ctx.warn(readerWarning(p));
   for (const p of vault.registry.problems) ctx.warn(`warning: ${p.message}`);
   const metrics = [...vault.registry.metrics];
   if (ctx.json) {

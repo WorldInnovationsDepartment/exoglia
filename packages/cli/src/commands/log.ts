@@ -77,7 +77,7 @@ function parseArgs(argv: string[]): { dryRun: boolean; noSync: boolean; help: bo
     if (a === "--dry-run") o.dryRun = true;
     else if (a === "--no-sync") o.noSync = true;
     else if (a === "--help" || a === "-h") o.help = true;
-    else throw new UsageError(`exo log: unknown argument ${JSON.stringify(a)}\n${USAGE}`);
+    else throw new UsageError(`log: unknown argument ${JSON.stringify(a)}\n${USAGE}`);
   }
   return o;
 }
