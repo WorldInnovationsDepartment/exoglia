@@ -1,9 +1,19 @@
 // Parked batches waiting for `exo confirm`: `<git-dir>/exo/pending/<proposal-id>.json`.
 // Machine-local (inside the git dir, never committed), valid 24 h. Callers hold the clone lock
 // while they read or write here. Expired files are deleted whenever the directory is touched.
+//
+// A proposal goes through three states, all in the same file:
+//   parked       a question nobody has answered yet
+//   in progress  `applying` is set: an `exo confirm` started writing it (set durably before the
+//                first write). Only such a proposal is completed by an `exo log` of the same
+//                request (see commands/log.ts).
+//   done         the file is replaced by `<proposal-id>.done.json`, a small record {proposal,
+//                done: true, capture, events, completed_at, expires_at, dedupe} kept until the
+//                proposal's original expiry, so a repeated `exo confirm` answers "already
+//                logged" instead of "unknown".
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isUlid } from "@exoglia/core";
 import type { Batch, Decision } from "./batch.ts";
 import { UsageError } from "./errors.ts";
@@ -35,6 +45,25 @@ export interface PendingBatch {
    * versions; `exo confirm` then mints one and writes it back before anything else.
    */
   capture?: string;
+  /**
+   * Set (to the instant) by `exo confirm` when it starts applying the proposal, before its first
+   * write: the proposal is "in progress" from then on.
+   */
+  applying?: string;
+}
+
+/** What is left of a completed proposal until its original expiry. */
+export interface DoneProposal {
+  version: number;
+  proposal: string;
+  done: true;
+  /** The capture its events are logged under. */
+  capture: string;
+  /** Number of events of that capture. */
+  events: number;
+  dedupe: string | null;
+  completed_at: string;
+  expires_at: string;
 }
 
 export function pendingDir(gitDir: string): string {
@@ -45,14 +74,25 @@ export function pendingPath(gitDir: string, proposal: string): string {
   return join(pendingDir(gitDir), `${proposal}.json`);
 }
 
-function parsePending(text: string): PendingBatch | null {
+/** The record of a completed proposal. */
+export function donePath(gitDir: string, proposal: string): string {
+  return join(pendingDir(gitDir), `${proposal}.done.json`);
+}
+
+function parseAny(text: string): PendingBatch | DoneProposal | null {
   try {
-    const v = JSON.parse(text) as PendingBatch;
-    if (typeof v !== "object" || v === null || !isUlid(v.proposal) || typeof v.expires_at !== "string" || !Array.isArray(v.decisions)) return null;
-    return v;
+    const v = JSON.parse(text) as Record<string, unknown>;
+    if (typeof v !== "object" || v === null || typeof v.proposal !== "string" || !isUlid(v.proposal) || typeof v.expires_at !== "string") return null;
+    if (v.done === true) return typeof v.capture === "string" ? (v as unknown as DoneProposal) : null;
+    return Array.isArray(v.decisions) ? (v as unknown as PendingBatch) : null;
   } catch {
     return null;
   }
+}
+
+function parsePending(text: string): PendingBatch | null {
+  const p = parseAny(text);
+  return p === null || "done" in p ? null : p;
 }
 
 function expired(p: Pick<PendingBatch, "expires_at">, now: Date): boolean {
@@ -68,15 +108,15 @@ export function purgeExpired(gitDir: string, now: Date): string[] {
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     const path = join(dir, f);
-    let p: PendingBatch | null = null;
+    let p: PendingBatch | DoneProposal | null = null;
     try {
-      p = parsePending(readFileSync(path, "utf8"));
+      p = parseAny(readFileSync(path, "utf8"));
     } catch {
       p = null;
     }
     if (p === null || expired(p, now)) {
       rmSync(path, { force: true });
-      removed.push(f.slice(0, -5));
+      removed.push(f.replace(/(\.done)?\.json$/, ""));
     }
   }
   return removed;
@@ -112,29 +152,67 @@ export function findMatching(gitDir: string, batch: Batch, now: Date): PendingBa
   return listPending(gitDir, now).filter((p) => p.dedupe === null && JSON.stringify(p.batch) === json);
 }
 
-/** Writes a pending file atomically (temp file + rename), creating the directory. */
-export function writePending(gitDir: string, p: PendingBatch): string {
-  const dir = pendingDir(gitDir);
+/** Writes text to the proposal's file atomically and durably (temp file, fsync, rename). */
+function writeDurably(path: string, text: string): string {
+  const dir = dirname(path);
   mkdirSync(dir, { recursive: true });
-  const path = pendingPath(gitDir, p.proposal);
   const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(p, null, 2)}\n`);
+  const fd = openSync(tmp, "w");
+  try {
+    writeSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(tmp, path);
+  try {
+    const dfd = openSync(dir, "r");
+    try {
+      fsyncSync(dfd);
+    } finally {
+      closeSync(dfd);
+    }
+  } catch {
+    /* directory fsync is best effort */
+  }
   return path;
 }
 
+/** Writes a pending file atomically and durably, creating the directory. */
+export function writePending(gitDir: string, p: PendingBatch): string {
+  return writeDurably(pendingPath(gitDir, p.proposal), `${JSON.stringify(p, null, 2)}\n`);
+}
+
+/** Replaces a proposal's file by its "done" record (kept until the proposal's original expiry). */
+export function markDone(gitDir: string, p: PendingBatch, capture: string, events: number, now: Date): void {
+  const d: DoneProposal = {
+    version: PENDING_VERSION,
+    proposal: p.proposal,
+    done: true,
+    capture,
+    events,
+    dedupe: p.dedupe,
+    completed_at: now.toISOString(),
+    expires_at: p.expires_at,
+  };
+  writeDurably(donePath(gitDir, p.proposal), `${JSON.stringify(d, null, 2)}\n`);
+  rmSync(pendingPath(gitDir, p.proposal), { force: true });
+}
+
 /**
- * Reads a pending batch for `exo confirm`. Throws UsageError (exit 1) for a malformed id, an
- * unknown id or an expired proposal (the expired file is deleted).
+ * Reads a proposal for `exo confirm`: a pending batch, or the record of a completed one. Throws
+ * UsageError (exit 1) for a malformed id, an unknown id or an expired proposal (the expired file
+ * is deleted).
  */
-export function readPending(gitDir: string, proposal: string, now: Date): PendingBatch {
+export function readProposal(gitDir: string, proposal: string, now: Date): PendingBatch | DoneProposal {
   if (!isUlid(proposal))
     throw new UsageError(`"${proposal}" is not a proposal id (expected the 26-character id printed by exo log); nothing written`, {
       code: "bad-proposal-id",
     });
-  const path = pendingPath(gitDir, proposal);
+  let path = pendingPath(gitDir, proposal);
   let text: string;
   try {
+    if (!existsSync(path) && existsSync(donePath(gitDir, proposal))) path = donePath(gitDir, proposal);
     text = readFileSync(path, "utf8");
   } catch {
     purgeExpired(gitDir, now);
@@ -143,7 +221,7 @@ export function readPending(gitDir: string, proposal: string, now: Date): Pendin
       { code: "unknown-proposal" },
     );
   }
-  const p = parsePending(text);
+  const p = parseAny(text);
   if (p === null || p.proposal !== proposal) {
     rmSync(path, { force: true });
     throw new UsageError(`pending proposal ${proposal} is unreadable and was removed; nothing written. Resend the batch with exo log`, {
@@ -158,6 +236,18 @@ export function readPending(gitDir: string, proposal: string, now: Date): Pendin
   }
   purgeExpired(gitDir, now);
   return p;
+}
+
+/** A pending batch for `exo confirm` (a completed proposal counts as unknown here). */
+export function readPending(gitDir: string, proposal: string, now: Date): PendingBatch {
+  const p = readProposal(gitDir, proposal, now);
+  if ("done" in p)
+    throw new UsageError(`proposal ${proposal} was already applied (capture ${p.capture}); nothing written`, { code: "unknown-proposal" });
+  return p;
+}
+
+export function isDone(p: PendingBatch | DoneProposal): p is DoneProposal {
+  return "done" in p && p.done === true;
 }
 
 export function removePending(gitDir: string, proposal: string): void {

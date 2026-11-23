@@ -182,6 +182,6 @@ export function renderErrors(errors: readonly BatchError[]): string {
 }
 
 /** Text for a batch whose events are all in the log already. */
-export function renderDuplicate(count: number, dedupe: string | undefined): string {
-  return `Already logged: ${count === 1 ? "the entry" : `all ${count} entries`} of this message${dedupe === undefined ? "" : ` (dedupe ${dedupe})`} ${count === 1 ? "is" : "are"} in the log. Nothing written.`;
+export function renderDuplicate(count: number, dedupe: string | undefined, capture?: string): string {
+  return `Already logged: ${count === 1 ? "the entry" : `all ${count} entries`} of this message${dedupe === undefined ? "" : ` (dedupe ${dedupe})`} ${count === 1 ? "is" : "are"} in the log${capture === undefined ? "" : ` (capture ${capture})`}. Nothing written.`;
 }

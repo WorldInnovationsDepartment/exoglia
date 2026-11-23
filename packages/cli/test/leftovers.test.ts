@@ -19,7 +19,7 @@ const AFTER_CRASH = { EXO_LOCK_STALE_SECONDS: "0" };
 const gitDirOf = (v: TestVault) => v.git(["rev-parse", "--absolute-git-dir"]);
 const pendingFiles = (v: TestVault): string[] => {
   const d = join(gitDirOf(v), "exo", "pending");
-  return existsSync(d) ? readdirSync(d).sort() : [];
+  return existsSync(d) ? readdirSync(d).filter((f) => !f.endsWith(".done.json")).sort() : []; // live proposals (not the records of completed ones)
 };
 const proposalOf = (stdout: string) => /proposal (\w{26})/.exec(stdout)?.[1] ?? "";
 const log = (v: TestVault, batch: unknown, env?: Record<string, string>) => v.exo(["log"], { stdin: JSON.stringify(batch), ...(env ? { env } : {}) });
@@ -71,19 +71,14 @@ describe("a resend between a crashed confirm and its retry", () => {
         expect(resend.stderr).toBe("");
         expect(resend.code).toBe(0);
 
+        // The interrupted confirm marked the proposal in progress: the resend completes it with
+        // confirm's own routine (same capture, same time), and a later confirm (a redelivered
+        // "yes") says it was already applied.
+        expect(resend.stdout).toStartWith("Logged 2 events");
         const retry = await v.exo(["confirm", id], { env: AFTER_CRASH });
-        if (point === "notes") {
-          // Nothing but the note was written: the resend still asks, as the same proposal.
-          expect(proposalOf(resend.stdout)).toBe(id);
-          expect(retry.stderr).toBe("");
-          expect(retry.code).toBe(0);
-        } else {
-          // The resend completed the proposal (registry) or found it already logged (events).
-          if (point === "events") expect(resend.stdout).toStartWith("Already logged");
-          else expect(resend.stdout).toStartWith("Logged 2 events");
-          expect(retry.code).toBe(1);
-          expect(retry.stderr).toContain(`no pending proposal ${id}`);
-        }
+        expect(retry.stderr).toBe("");
+        expect(retry.code).toBe(0);
+        expect(retry.stdout).toMatch(/^Already logged: all 2 entries of this message( \(dedupe tg:1:1\))? are in the log \(capture \w{26}\)\. Nothing written\.\n$/);
 
         const ev = allLines(v, "events");
         const captures = ev.filter((l) => l.kind === "capture");
@@ -140,7 +135,7 @@ describe("a resend between a crashed confirm and its retry", () => {
     const r = await v.exo(["confirm", id], { env: AFTER_CRASH });
     expect(r.stderr).toBe("");
     expect(r.code).toBe(0);
-    expect(r.stdout).toBe("Already logged: the entry of this message (dedupe tg:7:7) is in the log. Nothing written.\n");
+    expect(r.stdout).toBe(`Already logged: the entry of this message (dedupe tg:7:7) is in the log (capture ${capId}). Nothing written.\n`);
     expect(pendingFiles(v)).toEqual([]);
     expect(metricsStatus(v)).toBe("");
     expect(headFiles(v)).toEqual(["Metrics/registry/mac.jsonl", "Metrics/sport.sparring.md"]);

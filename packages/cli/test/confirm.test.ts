@@ -34,7 +34,7 @@ function vaultState(v: TestVault): Record<string, unknown> {
 
 function pendingFiles(v: TestVault): string[] {
   const d = pendingDir(v);
-  return existsSync(d) ? readdirSync(d).sort() : [];
+  return existsSync(d) ? readdirSync(d).filter((f) => !f.endsWith(".done.json")).sort() : []; // live proposals (not the records of completed ones)
 }
 
 let seq = 0;
@@ -114,14 +114,19 @@ describe("new sport", () => {
     expect(v.lines(EVENTS).filter((l) => l.kind === "event").map((l) => l.metric)).toEqual(["sport.sparring", "sport.sparring"]);
   });
 
-  test("confirming twice does not double-log: the second confirm finds no pending file", async () => {
+  test("confirming twice does not double-log: the second confirm says it was already applied (a redelivered yes)", async () => {
     const v = makeVault();
     const id = proposalOf((await log(v, SPARRING)).stdout);
-    expect((await v.exo(["confirm", id])).code).toBe(0);
+    const first = await v.exo(["--json", "confirm", id]);
+    expect(first.code).toBe(0);
+    const capture = (first.json as { capture: string }).capture;
     const state = vaultState(v);
     const r = await v.exo(["confirm", id]);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain(`no pending proposal ${id}`);
+    expect(r.stderr).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe(`Already logged: the entry of this message (dedupe tg:42:2001) is in the log (capture ${capture}). Nothing written.\n`);
+    const j = await v.exo(["--json", "confirm", id]);
+    expect(j.json).toEqual({ status: "duplicate", message: `Already logged: the entry of this message (dedupe tg:42:2001) is in the log (capture ${capture}). Nothing written.`, capture });
     expect(vaultState(v)).toEqual(state);
     // And the redelivered message is a duplicate now.
     const d = await log(v, SPARRING);

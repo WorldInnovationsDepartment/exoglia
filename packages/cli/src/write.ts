@@ -16,11 +16,14 @@
 //
 // Every commit takes along what earlier writes left uncommitted (an interrupted run, a commit
 // rejected by a hook or a held index.lock):
-//   - every file under Metrics/events/ and Metrics/registry/ that is untracked or modified and
-//     has a valid name for its place (`events/<YYYY-MM>/<writer>.jsonl`,
-//     `registry/<writer>.jsonl`). These directories are machine-written and append-only, so
-//     nothing else legitimately has uncommitted changes there. Files with other names (conflict
-//     copies, placeholders) are never included.
+//   - every file under Metrics/events/ and Metrics/registry/ that is untracked or modified, has
+//     a valid name for its place (`events/<YYYY-MM>/<writer>.jsonl`, `registry/<writer>.jsonl`)
+//     AND is what an interrupted exo write leaves: new lines at the end (HEAD's bytes are a
+//     prefix, newline repair allowed), every one of them passing the pre-commit hook's checks for
+//     appended lines (checker.ts). Any other dirty log file (a hand-edited committed line, an
+//     invalid uncommitted line, a conflict copy, a placeholder) is left exactly as it is, not
+//     staged, and named in a warning on stderr; it never blocks the commit of exo's own records.
+//     The files the current call writes are always part of its commit.
 //   - a metric note `Metrics/<metric id>.md`, untracked and not ignored, for a metric that the
 //     written records or the records in those files reference, when no tracked note already
 //     defines that metric (made by hand in Obsidian, or left by an interrupted `exo confirm`).
@@ -28,14 +31,15 @@
 //     uncommitted edits is the user's work in progress and is never included.
 // A plan with nothing new to write still commits such leftovers when there are any.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createUlidFactory, isMetricId, parseMetricNote, serializeRecords, ulidTime, type LogRecord, type RegistryRecord } from "@exoglia/core";
 import { appendBatch } from "./append.ts";
 import { WRITER_ID_RE, type Context } from "./context.ts";
 import { EnvironmentError } from "./errors.ts";
 import { absPath, eventFilePath, MONTH_DIR_RE, registryFilePath } from "./files.ts";
-import { runGit } from "./git.ts";
+import { checkNotes, checkStagedChange } from "./checker.ts";
+import { blobBytes, runGit } from "./git.ts";
 import { lockDirFor, readLockOwner } from "./lock.ts";
 import { commitAndSync, type SyncResult } from "./sync.ts";
 
@@ -68,6 +72,8 @@ export interface WriteResult {
    * files left uncommitted by earlier writes, and untracked metric notes the records reference.
    */
   alsoCommitted: string[];
+  /** Dirty event/registry files left out of the commit because they are not leftovers of an exo write. */
+  leftOut: { path: string; reason: string }[];
   sync: SyncResult;
 }
 
@@ -275,6 +281,75 @@ export async function uncommittedLogFiles(ctx: Pick<Context, "root">): Promise<s
     .sort();
 }
 
+/** Top-level metric notes on disk (the notes the pre-commit hook declares metrics from). */
+function notesOnDisk(ctx: Pick<Context, "root">): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  let names: string[] = [];
+  try {
+    names = readdirSync(absPath(ctx, "Metrics")).sort();
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    if (!n.endsWith(".md")) continue;
+    const path = `Metrics/${n}`;
+    try {
+      if (lstatSync(absPath(ctx, path)).isFile()) out.push({ path, text: readFileSync(absPath(ctx, path), "utf8") });
+    } catch {
+      /* gone */
+    }
+  }
+  return out;
+}
+
+/**
+ * Splits dirty event/registry files into real leftovers of an interrupted exo write and the rest.
+ * A leftover only adds lines at the end (untracked, or HEAD's bytes are a prefix of the file,
+ * allowing the newline repair) and every added line passes the checks the pre-commit hook
+ * applies to appended lines (checker.ts checkStagedChange). Anything else (an edited or removed
+ * committed line, an invalid uncommitted line) is never committed by exo.
+ */
+async function screenLeftovers(ctx: Pick<Context, "root">, paths: readonly string[]): Promise<{ take: string[]; leftOut: { path: string; reason: string }[] }> {
+  const take: string[] = [];
+  const leftOut: { path: string; reason: string }[] = [];
+  if (paths.length === 0) return { take, leftOut };
+  const declared = checkNotes(notesOnDisk(ctx)).declared;
+  for (const p of paths) {
+    let working: Uint8Array;
+    try {
+      working = new Uint8Array(readFileSync(absPath(ctx, p)));
+    } catch {
+      continue;
+    }
+    const h = await blobBytes(ctx.root, `HEAD:${p}`);
+    const head = typeof h === "string" ? undefined : h;
+    const errors = checkStagedChange(p, head, working, declared).filter((f) => f.severity === "error");
+    if (errors.length === 0) {
+      take.push(p);
+      continue;
+    }
+    const e = errors[0]!;
+    const at = e.line === undefined ? "" : ` at line ${e.line}`;
+    leftOut.push({
+      path: p,
+      reason:
+        e.code === "not-append-only"
+          ? `a committed line was changed or removed (line ${e.line ?? "?"})`
+          : `an uncommitted line is not valid (${e.code}${at})`,
+    });
+  }
+  return { take, leftOut };
+}
+
+/** The stderr warning for a dirty log file exo left out of its commit. */
+export function renderLeftOut(f: { path: string; reason: string }): string {
+  return (
+    `exo: warning: ${f.path} was not committed and is left as it is (not staged): ${f.reason}. ` +
+    `Look at it with git diff -- ${f.path}; a changed committed line is restored with git checkout -- ${f.path}; ` +
+    `an invalid uncommitted line is removed by hand (README "When something goes wrong").`
+  );
+}
+
 /** Metric ids referenced by the records in these event/registry files. */
 function metricsInFiles(ctx: Pick<Context, "root">, paths: readonly string[], out: Set<string>): void {
   for (const p of paths) {
@@ -433,17 +508,24 @@ export async function applyWrite(ctx: Context, plan: WritePlan): Promise<WriteRe
   testFailAfter("events");
 
   const written = new Set(paths);
-  const leftovers = (await uncommittedLogFiles(ctx)).filter((p) => !written.has(p) && !extra.includes(p));
+  // Leftovers of earlier writes, and log files an earlier attempt of this operation wrote, are
+  // taken along only when they merely append valid lines; files this call wrote always are.
+  const dirty = (await uncommittedLogFiles(ctx)).filter((p) => !written.has(p));
+  const toScreen = [...new Set([...dirty, ...extra.filter((p) => isLogFilePath(p) && !written.has(p))])];
+  const { take, leftOut } = await screenLeftovers(ctx, toScreen);
+  const refused = new Set(leftOut.map((f) => f.path));
+  for (const f of leftOut) ctx.warn(renderLeftOut(f));
+  const keptExtra = extra.filter((p) => !refused.has(p));
   const referenced = new Set<string>();
   for (const r of plan.logRecords) addReferenced(referenced, r);
   for (const r of plan.registryRecords) addReferenced(referenced, r);
-  metricsInFiles(ctx, [...leftovers, ...extra.filter(isLogFilePath)], referenced);
-  const notesToAdopt = await untrackedNotesFor(ctx, referenced, new Set([...written, ...extra]));
-  const alsoCommitted = [...new Set([...extra, ...leftovers, ...notesToAdopt])].filter((p) => !written.has(p));
+  metricsInFiles(ctx, take, referenced);
+  const notesToAdopt = await untrackedNotesFor(ctx, referenced, new Set([...written, ...keptExtra]));
+  const alsoCommitted = [...new Set([...keptExtra, ...take, ...notesToAdopt])].filter((p) => !written.has(p));
   checkedUnder = null;
-  if (paths.length === 0 && alsoCommitted.length === 0) return { paths, alsoCommitted, sync: nothingCommitted() };
+  if (paths.length === 0 && alsoCommitted.length === 0) return { paths, alsoCommitted, leftOut, sync: nothingCommitted() };
   const sync = await commitAndSync(ctx, { paths: [...paths, ...alsoCommitted], message: plan.message, noSync: plan.noSync });
-  return { paths, alsoCommitted, sync };
+  return { paths, alsoCommitted, leftOut, sync };
 }
 
 /**

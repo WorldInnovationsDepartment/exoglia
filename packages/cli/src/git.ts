@@ -161,3 +161,11 @@ export async function gitOk(cwd: string, args: readonly string[], opts: GitOptio
   }
   return r.stdout.replace(/\n+$/, "");
 }
+
+/** The bytes of a git object (`git cat-file blob <spec>`, e.g. `HEAD:<path>`), or git's error text. */
+export async function blobBytes(cwd: string, spec: string): Promise<Uint8Array | string> {
+  const p = Bun.spawn(["git", "cat-file", "blob", spec], { cwd, env: gitEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited]);
+  if (code !== 0) return err.trim() || `git cat-file exited ${code}`;
+  return new Uint8Array(out);
+}

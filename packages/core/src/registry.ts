@@ -2,7 +2,7 @@
 // deterministic name resolution, conflict reports and creation proposals
 // (README "Registry files", "Metric notes", "Name resolution").
 
-import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio, skeleton } from "./fold.ts";
+import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio, mixedScriptWord, skeleton } from "./fold.ts";
 import { metricNotePath, parseMetricNote, validateMetricProperties } from "./frontmatter.ts";
 import { isMetricId } from "./records.ts";
 import type {
@@ -642,6 +642,10 @@ export function proposeMetric(registry: Registry, input: MetricProposalInput): R
         ),
       );
   }
+  if (problems.length === 0) {
+    const mixed = mixedProblem(name);
+    if (mixed) problems.push(mixed);
+  }
   return problems.length > 0 ? { ok: false, problems } : { ok: true, value: def };
 }
 
@@ -711,8 +715,23 @@ export function proposeEntity(registry: Registry, input: EntityProposalInput): R
         ),
       );
   }
+  if (problems.length === 0) {
+    const mixed = mixedProblem(input.name.trim());
+    if (mixed) problems.push(mixed);
+  }
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, value: { metric: m.metric, entity_kind: kind, name, tags, aliases } };
+}
+
+/** `mixed-script-name` when a word of a new name mixes Latin with Cyrillic or Greek letters. */
+function mixedProblem(name: string): Problem | undefined {
+  const m = mixedScriptWord(name);
+  if (!m) return undefined;
+  return perr(
+    "mixed-script-name",
+    `the word ${JSON.stringify(m.word)} in ${JSON.stringify(name)} mixes Latin with Cyrillic or Greek letters (the letter ${JSON.stringify(m.letter)} is ${m.script}); retype the word in one alphabet`,
+    "name",
+  );
 }
 
 /**
