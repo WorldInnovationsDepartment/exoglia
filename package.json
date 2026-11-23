@@ -1,0 +1,15 @@
+{
+  "name": "exoglia",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/sql.js": "^1.16.0",
+    "typescript": "^7.0.2"
+  }
+}

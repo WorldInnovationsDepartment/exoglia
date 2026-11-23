@@ -1,0 +1,12 @@
+{
+  "name": "@exoglia/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "exo": "./src/main.ts"
+  },
+  "dependencies": {
+    "@exoglia/core": "workspace:*"
+  }
+}
