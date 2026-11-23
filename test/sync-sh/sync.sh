@@ -19,15 +19,23 @@
 #   lock dir  <git-dir>/exo.lock.d, taken with plain mkdir
 #   owner     <lock>/owner = "<pid> <epoch-seconds-at-acquire> <name>"
 #   wait      poll ~1 s up to EXO_LOCK_TIMEOUT seconds (default 300)
-#   stale     age >= EXO_LOCK_STALE_SECONDS (default 600) AND kill -0 <pid> fails;
+#   stale     age >= EXO_LOCK_STALE_SECONDS (default 600) AND the owner is not
+#             running (kill -0 <pid> fails AND ps -p <pid> finds nothing);
 #             no/unreadable owner file => owner not running, age from dir mtime
 #   break     mv lock -> lock.stale.<mypid>; re-read owner; if changed, put it back
+#
+# Network: ssh fails fast (BatchMode, ConnectTimeout, ServerAlive) unless the user
+# chose an ssh command; http(s) aborts after 30 s below 1000 B/s. A stalled
+# connection therefore cannot hold the shared lock indefinitely.
 #
 # Never uses --autostash, git stash, reset --hard, git clean or force pushes.
 
 export GIT_TERMINAL_PROMPT=0
 export GIT_EDITOR=:
 export GIT_MERGE_AUTOEDIT=no
+
+SYNC_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+NET_OPTS="-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30"
 
 LOCK_NAME="sync.sh"
 LOCK_DIR=""
@@ -119,7 +127,8 @@ EOF
 owner_running() {
 	[ "$O_VALID" = 1 ] || return 1
 	[ "$O_PID" = "$$" ] && return 1 # a recycled pid that happens to be ours
-	kill -0 "$O_PID" 2>/dev/null
+	# kill -0 fails with EPERM for another user's live process; ps -p sees it.
+	kill -0 "$O_PID" 2>/dev/null || ps -p "$O_PID" >/dev/null 2>&1
 }
 
 lock_old() {
@@ -303,7 +312,8 @@ refuse_icloud_artefacts() {
 # git pull --rebase --no-autostash; on conflict abort and stop the run.
 pull_rebase() {
 	local rc conflicts="" p n=0
-	git pull --rebase --no-autostash
+	# shellcheck disable=SC2086  # NET_OPTS is a fixed list of -c options
+	git $NET_OPTS pull --rebase --no-autostash
 	rc=$?
 	if ! rebase_in_progress; then
 		[ "$rc" = 0 ] || fail pull "git pull --rebase exited $rc; no rebase left in progress"
@@ -353,6 +363,13 @@ main() {
 	GIT_DIR_ABS=$(git rev-parse --absolute-git-dir 2>&1) || fail locate "no git dir: $GIT_DIR_ABS"
 	say "repo $top"
 
+	# Fail fast on a stalled ssh connection, unless the user chose an ssh command
+	# (GIT_SSH_COMMAND, GIT_SSH or core.sshCommand), which is left untouched.
+	if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "${GIT_SSH:-}" ] &&
+		[ -z "$(git config --get core.sshCommand 2>/dev/null)" ]; then
+		export GIT_SSH_COMMAND="$SYNC_SSH_COMMAND"
+	fi
+
 	acquire_lock
 
 	# Refuse to touch an operation someone else left half-done.
@@ -389,11 +406,13 @@ main() {
 
 	pull_rebase
 
-	if ! git push; then
+	# shellcheck disable=SC2086  # NET_OPTS is a fixed list of -c options
+	if ! git $NET_OPTS push; then
 		say "push rejected; pulling again and retrying once"
 		retried=1
 		pull_rebase
-		git push || fail push "rejected again after a second pull; local commits kept"
+		# shellcheck disable=SC2086
+		git $NET_OPTS push || fail push "rejected again after a second pull; local commits kept"
 	fi
 
 	notes="nothing to commit"

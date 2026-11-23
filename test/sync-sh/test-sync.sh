@@ -17,7 +17,9 @@ export REAL_GIT
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$ROOT/gitconfig"
 printf '[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' >"$GIT_CONFIG_GLOBAL"
-unset GIT_DIR GIT_WORK_TREE EXO_LOCK_TIMEOUT EXO_LOCK_STALE_SECONDS
+unset GIT_DIR GIT_WORK_TREE EXO_LOCK_TIMEOUT EXO_LOCK_STALE_SECONDS GIT_SSH_COMMAND GIT_SSH
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
+skip() { echo "SKIP [$SCEN] $*"; }
 # sync.sh buffers its output under $TMPDIR; give it a private one we can inspect.
 export TMPDIR="$ROOT/tmp"
 mkdir -p "$TMPDIR"
@@ -164,7 +166,17 @@ mkdir -p "$T/shim"
 cat >"$T/shim/git" <<'EOF'
 #!/bin/bash
 # git shim: before a push from the clone under test, push a competing commit from B.
-if [ "$1" = push ]; then
+# Find the git subcommand, skipping global options such as -c k=v and -C dir.
+sub=""
+skipnext=0
+for a in "$@"; do
+	if [ "$skipnext" = 1 ]; then skipnext=0; continue; fi
+	case $a in -c | -C) skipnext=1 ;; -*) ;; *) sub=$a; break ;; esac
+done
+if [ -n "$SHIM_REC" ] && { [ "$sub" = pull ] || [ "$sub" = push ]; }; then
+	printf '%s|GIT_SSH_COMMAND=%s|ARGS=%s\n' "$sub" "${GIT_SSH_COMMAND-<unset>}" "$*" >>"$SHIM_REC"
+fi
+if [ "$sub" = push ]; then
 	n=$(cat "$SHIM_DIR/count" 2>/dev/null || echo 0)
 	n=$((n + 1)); echo "$n" >"$SHIM_DIR/count"
 	if [ "$n" -le "${SHIM_COMPETE:-1}" ]; then
@@ -353,6 +365,21 @@ run_sync "$A" EXO_LOCK_TIMEOUT=3
 check "owner pid recycled as a live unrelated pid (harness) and old -> not broken" [ "$RC" = 75 ]
 rm -rf "$L"
 check "lock gone" no_lock "$A"
+
+SCEN="6b lock owned by another user's live process"
+if [ "$(id -u)" = 0 ]; then
+	skip "running as root: kill -0 1 succeeds, so the EPERM case cannot be exercised"
+else
+	mkdir "$L"
+	echo "1 $(($(now) - 100000)) init" >"$L/owner"
+	echo "w" >"$A/notes/s6d.md"
+	run_sync "$A" EXO_LOCK_TIMEOUT=2 EXO_LOCK_STALE_SECONDS=10
+	check "pid 1 (root, kill -0 gets EPERM) with ancient epoch -> not broken, exit 75" [ "$RC" = 75 ]
+	check "'sync: LOCKED by pid 1 (init)' reported" out_has "sync: LOCKED by pid 1 (init)"
+	check "pid 1 lock left intact" grep -q "^1 .* init$" "$L/owner"
+	rm -rf "$L"
+	check "lock gone" no_lock "$A"
+fi
 
 # ---------------------------------------------------------------------------
 SCEN="7 lock without owner file"
@@ -637,6 +664,87 @@ wait "$HOLDER"
 check "run finished ok" grep -q 'sync: ok' "$TS"
 check "change pushed" remote_has notes/s14.md
 check "lock released" no_lock "$A"
+
+# ---------------------------------------------------------------------------
+SCEN="15 network options given to git"
+setup s15
+REC="$T/rec.txt"
+SH="$ROOT/s2/shim"
+EXP_SSH="ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+EXP_C="-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30"
+echo x >"$A/notes/s15.md"
+rm -f "$SH/count" "$SH/pushlog"
+run_sync "$A" PATH="$SH:$PATH" SHIM_DIR="$SH" SHIM_B="$B" SHIM_COMPETE=0 SHIM_REC="$REC"
+check "run ok" [ "$RC" = 0 ]
+check "pull saw default GIT_SSH_COMMAND" grep -qxF "pull|GIT_SSH_COMMAND=$EXP_SSH|ARGS=$EXP_C pull --rebase --no-autostash" "$REC"
+check "push saw default GIT_SSH_COMMAND and http options" grep -qxF "push|GIT_SSH_COMMAND=$EXP_SSH|ARGS=$EXP_C push" "$REC"
+rm -f "$REC" "$SH/count" "$SH/pushlog"
+echo y >"$A/notes/s15b.md"
+run_sync "$A" PATH="$SH:$PATH" SHIM_DIR="$SH" SHIM_B="$B" SHIM_COMPETE=1 SHIM_REC="$REC"
+check "retry path ok" [ "$RC" = 0 ]
+check "retry path: 2 pulls and 2 pushes, all with http options and default ssh" sh -c "[ \$(grep -c '^pull|GIT_SSH_COMMAND=$EXP_SSH|ARGS=$EXP_C pull --rebase --no-autostash\$' '$REC') = 2 ] && [ \$(grep -c '^push|GIT_SSH_COMMAND=$EXP_SSH|ARGS=$EXP_C push\$' '$REC') = 2 ]"
+rm -f "$REC" "$SH/count" "$SH/pushlog"
+echo z >"$A/notes/s15c.md"
+run_sync "$A" PATH="$SH:$PATH" SHIM_DIR="$SH" SHIM_B="$B" SHIM_COMPETE=0 SHIM_REC="$REC" GIT_SSH_COMMAND="my-ssh -i 'key file' -p 2222"
+check "user GIT_SSH_COMMAND passed through unchanged (pull)" grep -qxF "pull|GIT_SSH_COMMAND=my-ssh -i 'key file' -p 2222|ARGS=$EXP_C pull --rebase --no-autostash" "$REC"
+check "user GIT_SSH_COMMAND passed through unchanged (push)" grep -qxF "push|GIT_SSH_COMMAND=my-ssh -i 'key file' -p 2222|ARGS=$EXP_C push" "$REC"
+rm -f "$REC" "$SH/count" "$SH/pushlog"
+G -C "$A" config core.sshCommand "ssh -F /dev/null"
+run_sync "$A" PATH="$SH:$PATH" SHIM_DIR="$SH" SHIM_B="$B" SHIM_COMPETE=0 SHIM_REC="$REC"
+check "core.sshCommand set: GIT_SSH_COMMAND not exported" grep -qxF "pull|GIT_SSH_COMMAND=<unset>|ARGS=$EXP_C pull --rebase --no-autostash" "$REC"
+G -C "$A" config --unset core.sshCommand
+rm -f "$REC" "$SH/count" "$SH/pushlog"
+run_sync "$A" PATH="$SH:$PATH" SHIM_DIR="$SH" SHIM_B="$B" SHIM_COMPETE=0 SHIM_REC="$REC" GIT_SSH=/usr/bin/ssh
+check "GIT_SSH set: GIT_SSH_COMMAND not exported" grep -qxF "pull|GIT_SSH_COMMAND=<unset>|ARGS=$EXP_C pull --rebase --no-autostash" "$REC"
+check "lock released" no_lock "$A"
+
+SCEN="16 stalled remote releases the lock"
+# A local TCP listener that accepts connections and never says a word.
+PORTF="$ROOT/silent.port"
+python3 -c '
+import socket, sys, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(16)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+held = []
+while True:
+    c, _ = s.accept(); held.append(c)
+' "$PORTF" &
+SILENT=$!
+while [ ! -s "$PORTF" ]; do sleep 0.1; done
+PORT=$(cat "$PORTF")
+timed_run() { # timed_run <clone> <limit-seconds> [VAR=value ...]; sets RC and ELAPSED
+	local c=$1 lim=$2
+	shift 2
+	t0=$(now)
+	(cd "$c" && exec env "$@" /bin/bash ./sync.sh) >"$OUT" 2>&1 &
+	local sp=$!
+	(sleep "$lim"; kill -TERM "$sp" 2>/dev/null) &
+	local wd=$!
+	wait "$sp"
+	RC=$?
+	kill "$wd" 2>/dev/null
+	wait "$wd" 2>/dev/null
+	ELAPSED=$(($(now) - t0))
+}
+for proto in ssh http; do
+	setup "s16-$proto"
+	if [ "$proto" = ssh ]; then
+		G -C "$A" remote set-url origin "ssh://git@127.0.0.1:$PORT/remote.git"
+	else
+		G -C "$A" remote set-url origin "http://127.0.0.1:$PORT/remote.git"
+	fi
+	echo x >"$A/notes/s16.md"
+	timed_run "$A" 120 HOME="$T"
+	check "$proto: run ends by itself (not killed by the 120s watchdog)" [ "$RC" != 143 ]
+	check "$proto: 'sync: FAILED pull' reported" out_has "sync: FAILED pull:"
+	check "$proto: exit 1" [ "$RC" = 1 ]
+	check "$proto: bounded time (${ELAPSED}s <= 60s)" [ "$ELAPSED" -le 60 ]
+	check "$proto: lock released" no_lock "$A"
+	check "$proto: local commit kept" G -C "$A" cat-file -e HEAD:notes/s16.md
+	[ "$RC" = 1 ] || show_out
+done
+kill "$SILENT" 2>/dev/null
+wait "$SILENT" 2>/dev/null
 
 # ---------------------------------------------------------------------------
 SCEN="12 lock gone everywhere"
