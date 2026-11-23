@@ -85,6 +85,7 @@ Also:
 
 - Last line `Stored locally; push pending (<reason>).`: the entry IS stored. Relay the summary as usual; mention pending sync only if the user asks or it keeps happening. With `(commit-rejected)` it could not be committed: relay the summary, tell the user once that the vault needs attention, quote the reason from stderr, and do not repair files or git.
 - `exo log` refuses to write (exit 2) in the middle of a merge or rebase or on a detached HEAD, and `exo` refuses a path with no `Metrics/` folder (`not-a-vault`, usually the wrong directory). Relay the message.
+- Without `dedupe` (terminal sessions) every `exo log` call is a new entry. If a call timed out and you do not know whether it was stored, look first (`exo query "select recorded_at, text from captures order by recorded_at desc limit 3"`) before sending the batch again.
 - `exo query` has a 10 s time limit and an output limit. When it fails on one, narrow the query (a date filter, an aggregate) instead of retrying it unchanged.
 
 ## Filling the batch
