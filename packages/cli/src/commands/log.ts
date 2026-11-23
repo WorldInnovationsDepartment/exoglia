@@ -1,11 +1,220 @@
-// `exo log`: placeholder. The owner of this command replaces this whole file.
-// Contract: export run(ctx, argv) -> exit code. argv is everything after the command name
-// (global flags already removed).
+// `exo log [--dry-run] [--no-sync]`: the one way data enters the log.
+//
+// Reads one JSON batch on stdin, validates its shape, then inside ONE locked section loads the
+// vault, plans the batch (resolution, units, ranges, sessions, dedupe) and either appends the
+// capture and every event with one write and commits (`logged`), parks it for `exo confirm`
+// (`pending`), or writes nothing (`dry_run`, `duplicate`, `error`).
+// `exo log` never writes registry records or metric notes; only `exo confirm` creates things.
 
+import type { EventRecord } from "@exoglia/core";
+import { countsPerMetric, parseBatchJson, planBatch, type Batch, type BatchError, type BatchPlan, type Decision, type PlannedEvent } from "../batch.ts";
 import type { Context } from "../context.ts";
+import { UsageError } from "../errors.ts";
+import { withLock } from "../lock.ts";
+import { findByDedupe, PENDING_TTL_MS, PENDING_VERSION, removePending, writePending, type PendingBatch } from "../pending.ts";
+import { loadVault } from "../store.ts";
+import { renderSyncLine, type SyncResult } from "../sync.ts";
+import { renderDecision, renderDuplicate, renderErrors, renderLoggedSummary, renderPendingMessage } from "../summary.ts";
+import { applyWrite, newIds } from "../write.ts";
+
+const USAGE = `Usage: exo log [--dry-run] [--no-sync] < batch.json
+
+Reads one JSON batch on stdin: {"text": "...", "dedupe"?: "...", "tz"?: "...", "events": [...]}.
+See the README section "exo log" for the batch format and outcomes.`;
+
+/** Reads all of stdin as UTF-8. */
+async function readStdin(): Promise<string> {
+  return await Bun.stdin.text();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared output (also used by `exo confirm`)
+
+export function eventJson(e: EventRecord | PlannedEvent, id: string | null): Record<string, unknown> {
+  const o: Record<string, unknown> = { id, metric: e.metric, date: e.date, ts: e.ts };
+  if (e.value !== undefined) o.value = e.value;
+  o.attrs = e.attrs;
+  return o;
+}
+
+export function syncJson(s: SyncResult): { pushed: boolean; reason: string | null; detail: string } {
+  return { pushed: s.pushed, reason: s.reason, detail: s.detail };
+}
+
+export function decisionJson(d: Decision): Record<string, unknown> {
+  return { ...d, question: renderDecision(d) };
+}
+
+/** Prints every problem; exit 1. */
+export function reportErrors(ctx: Context, errors: readonly BatchError[]): number {
+  if (ctx.json) ctx.printJson({ status: "error", errors });
+  else ctx.warn(renderErrors(errors));
+  return 1;
+}
+
+/** Batch-level problems first, then by event number (stable within an event). */
+export function sortErrors(errors: readonly BatchError[]): BatchError[] {
+  return errors
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.event ?? 0) - (b.e.event ?? 0) || a.i - b.i)
+    .map((x) => x.e);
+}
+
+export function metricLookup(plan: BatchPlan) {
+  return (m: string) => plan.defs.get(m);
+}
+
+// ---------------------------------------------------------------------------------------------
+
+function parseArgs(argv: string[]): { dryRun: boolean; noSync: boolean; help: boolean } {
+  const o = { dryRun: false, noSync: false, help: false };
+  for (const a of argv) {
+    if (a === "--dry-run") o.dryRun = true;
+    else if (a === "--no-sync") o.noSync = true;
+    else if (a === "--help" || a === "-h") o.help = true;
+    else throw new UsageError(`exo log: unknown argument ${JSON.stringify(a)}\n${USAGE}`);
+  }
+  return o;
+}
+
+/** Parks the batch, or returns the identical live proposal for the same message (redelivery). */
+function park(ctx: Context, writer: string, batch: Batch, plan: BatchPlan, now: Date, newId: () => string): PendingBatch {
+  if (batch.dedupe !== undefined) {
+    const batchJson = JSON.stringify(batch);
+    const decisionsJson = JSON.stringify(plan.decisions);
+    for (const old of findByDedupe(ctx.gitDir, batch.dedupe, now)) {
+      if (JSON.stringify(old.batch) === batchJson && JSON.stringify(old.decisions) === decisionsJson && old.writer === writer) return old;
+      // The same message resent with corrections (or the vault moved on): the old proposal is void.
+      removePending(ctx.gitDir, old.proposal);
+    }
+  }
+  const p: PendingBatch = {
+    version: PENDING_VERSION,
+    proposal: newId(),
+    created_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + PENDING_TTL_MS).toISOString(),
+    writer,
+    tz: plan.tz,
+    event_now: now.toISOString(),
+    dedupe: batch.dedupe ?? null,
+    batch,
+    decisions: plan.decisions,
+  };
+  writePending(ctx.gitDir, p);
+  return p;
+}
 
 export async function run(ctx: Context, argv: string[]): Promise<number> {
-  void argv;
-  ctx.warn("exo log: not implemented");
-  return 2;
+  const args = parseArgs(argv);
+  if (args.help) {
+    ctx.print(USAGE);
+    return 0;
+  }
+  // The writer id comes first: a clone without one is refused before anything else (exit 2).
+  const writer = await ctx.writerId();
+
+  const parsed = parseBatchJson(await readStdin());
+  if (!parsed.ok) {
+    // Still plan the well-formed events (read-only, under the lock) so EVERY problem is listed.
+    const partial = parsed.partial;
+    if (partial === undefined) return reportErrors(ctx, parsed.errors);
+    const tz = partial.batch.tz ?? (await ctx.defaultTz());
+    const more = await withLock(ctx, () => {
+      const vault = loadVault(ctx.root);
+      const now = ctx.now();
+      return planBatch({ batch: partial.batch, vault, writer, defaultTz: tz, now, newId: newIds(ctx), exclude: partial.invalid }).errors;
+    });
+    return reportErrors(ctx, sortErrors([...parsed.errors, ...more]));
+  }
+  const batch = parsed.batch;
+  const defaultTz = batch.tz ?? (await ctx.defaultTz());
+
+  type Out =
+    | { kind: "plan"; plan: BatchPlan }
+    | { kind: "pending"; plan: BatchPlan; pending: PendingBatch }
+    | { kind: "logged"; plan: BatchPlan; sync: SyncResult };
+
+  const out: Out = await withLock(ctx, async (): Promise<Out> => {
+    const vault = loadVault(ctx.root);
+    const now = ctx.now();
+    const newId = newIds(ctx);
+    const plan = planBatch({ batch, vault, writer, defaultTz, now, newId });
+    if (plan.outcome === "error" || plan.outcome === "duplicate" || args.dryRun) return { kind: "plan", plan };
+    if (plan.outcome === "pending") return { kind: "pending", plan, pending: park(ctx, writer, batch, plan, now, newId) };
+    const capture = plan.capture;
+    if (capture === null) throw new Error("planner returned logged without a capture");
+    const res = await applyWrite(ctx, {
+      writer,
+      logRecords: [capture, ...plan.records],
+      registryRecords: [],
+      notes: [],
+      message: `metrics: log ${countsPerMetric(plan.records)} (capture ${capture.id})`,
+      noSync: args.noSync,
+    });
+    return { kind: "logged", plan, sync: res.sync };
+  });
+
+  const plan = out.plan;
+  const lookup = metricLookup(plan);
+
+  if (plan.outcome === "error") return reportErrors(ctx, plan.errors);
+
+  if (plan.outcome === "duplicate") {
+    const message = renderDuplicate(plan.skipped.length, batch.dedupe);
+    if (ctx.json) ctx.printJson({ status: "duplicate", message });
+    else ctx.print(message);
+    return 0;
+  }
+
+  if (out.kind === "pending" || (out.kind === "plan" && plan.outcome === "pending")) {
+    const pending = out.kind === "pending" ? out.pending : null;
+    const message = renderPendingMessage(pending?.proposal ?? null, plan.decisions);
+    if (ctx.json)
+      ctx.printJson({
+        status: "pending",
+        proposal: pending?.proposal ?? null,
+        expires_at: pending?.expires_at ?? null,
+        ...(pending === null ? { dry_run: true } : {}),
+        decisions: plan.decisions.map(decisionJson),
+        message,
+      });
+    else ctx.print(message);
+    return 0;
+  }
+
+  if (out.kind === "plan") {
+    // Dry run of a batch that would be logged.
+    const summary = renderLoggedSummary({ capture: null, events: plan.events, metricOf: lookup, skipped: plan.skipped.length });
+    if (ctx.json)
+      ctx.printJson({
+        status: "dry_run",
+        capture: null,
+        events: plan.events.map((e) => eventJson(e, null)),
+        skipped_duplicates: plan.skipped.length,
+        summary,
+      });
+    else ctx.print(summary);
+    return 0;
+  }
+
+  // Logged.
+  const capture = plan.capture?.id ?? "";
+  const summary = renderLoggedSummary({
+    capture,
+    events: plan.records,
+    metricOf: lookup,
+    skipped: plan.skipped.length,
+    syncLine: renderSyncLine(out.sync),
+  });
+  if (ctx.json)
+    ctx.printJson({
+      status: "logged",
+      capture,
+      events: plan.records.map((e) => eventJson(e, e.id)),
+      skipped_duplicates: plan.skipped.length,
+      summary,
+      sync: syncJson(out.sync),
+    });
+  else ctx.print(summary);
+  return 0;
 }
