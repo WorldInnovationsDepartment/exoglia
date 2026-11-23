@@ -86,7 +86,7 @@ export EXO_NOW=2026-11-23T10:00:00.000Z EXO_NO_SYNC=1
 
 A machine that uses the tool from a vault needs `bun` (developed and tested with 1.3.11) and `git`
 (2.38 or later for the index-preserving merge described under [Locking and sync](#locking-and-sync);
-tested with 2.46). The vault must be the root of its git repository (see `check --staged`). The
+tested with 2.46). The vault must be the root of its git repository: writing commands refuse otherwise. The
 bundle `Metrics/tools/exo.js` is committed to the vault, so nothing else is installed.
 
 ```sh
@@ -146,7 +146,7 @@ Metrics/
 - `YYYY-MM` is the UTC month of the clock (`EXO_NOW`) at the time of the append, not the month of
   the event.
 - Files are UTF-8 JSON Lines: one JSON object per line, no blank lines, final newline.
-  Readers also accept a leading byte-order mark and CRLF line ends without complaint.
+  Readers also accept a leading byte-order mark; `exo check` reports CRLF line ends (`crlf-line-ending`). The tool writes U+2028, U+2029 and U+0085 inside strings as `\u2028`, `\u2029` and `\u0085` so no line splitter tears a record; readers accept both forms.
 - Lines are never edited or removed. Corrections and deletions are new records.
 - `.gitkeep` files are allowed in `events/` and `registry/` and ignored by every reader.
 - Only top-level `Metrics/*.md` files are considered metric notes; subfolders are ignored.
@@ -206,10 +206,11 @@ events: undoing a capture does not free its `dedupe` key.
 A reader skips a line that is blank, is a git conflict marker, is not valid JSON or not an object,
 has an unknown `kind` (or one that belongs to the other kind of file), or fails validation. A file
 without a final newline is reported but its last line is still read. `query`, `status`,
-`metrics` and `entities` print one line per problem on stderr before their result, `warning:
-<file>:<line>: <message> (skipped; run `exo check` for details)`, and carry on, so stdout stays
-parseable. The wording says "skipped" also for a missing final newline, although that file's last
-line is read. `check` lists the same problems among its findings instead.
+`metrics` and `entities` print one line per problem on stderr before their result and carry on, so
+stdout stays parseable: `warning: <file>:<line>: <message> (skipped; run `exo check` for details)`
+when a line was left out, and `warning: <message> (run `exo check` for details)` for a missing final
+newline or invalid UTF-8, where nothing is left out. `check` lists the same problems among its
+findings instead.
 
 ### Sessions and set index
 
@@ -222,7 +223,7 @@ For metrics of value type `set`, the tool assigns:
   same `metric`, `date` and entity, counting earlier events of the same batch. It is stored right
   after the entity attribute.
 
-Neither is recomputed when `exo fix` moves a set to another day.
+`exo fix` derives both again when it moves a set to another day, metric or exercise.
 
 ### Registry files (`Metrics/registry/…`)
 
@@ -328,13 +329,18 @@ Deterministic, never done by a language model.
 - Scope for a metric name: every metric id, `title` and alias (from notes and learned aliases).
   Scope for an entity name under a metric: every entity `name` and alias of that metric.
 - **exact**: the folded name equals a folded candidate of exactly one target. Resolves at once.
-  When several targets match exactly the best tier wins (id or name, then title, then declared
-  alias, then learned alias); when targets still tie, the result is a question (below), so a name
-  that two metrics share asks instead of guessing.
+  When several targets match exactly, the best rank wins (id or name, then title, then declared
+  alias, then learned alias). Targets that still tie resolve to the one that has a learned alias in
+  effect for exactly that name, when only one has; otherwise the result is a question that names
+  all of them. Confirming such a question records the alias and, in the same write, an
+  `alias-removed` for every learned alias of that name that points elsewhere, so the answer holds on
+  every clone.
 - **close**: best score ≥ 0.8, where score = max(1 − levenshtein/maxLength, token Jaccard) on folded
-  strings. Returns a question naming the best candidate (ties: canonical name order; the question
-  names only that one).
+  strings. Returns a question naming the best candidate (ties: canonical name order).
 - **none**: returns a creation proposal with a suggested declaration.
+- A name with no letter or digit is rejected (`bad-name`).
+- A value in `metric` that no note declares is resolved like a `name` (exact id, title or alias,
+  then close, then none).
 
 ## Commands
 
@@ -352,7 +358,7 @@ exo [--vault <path>] [--json] <command> [args]
 Global options are recognised anywhere before a literal `--`. Exit codes: `0` done (including
 "pending", "duplicate" and a reading command that found warnings), `1` invalid input, invalid
 arguments or a failed check, `2` environment problem (no or invalid writer id, not a vault or not a
-git work tree, bad `EXO_NOW`, lock timeout, git unusable) and any internal error.
+git work tree, bad `EXO_NOW`, lock timeout, git unusable, a repository state that a write refuses) and any internal error.
 
 Errors that are not part of a command's own result are printed by the dispatcher. Text mode: one
 line `exo: <message>` on stderr. With `--json`, one object on stdout:
@@ -392,6 +398,42 @@ exo --vault /tmp/exo-demo log < /dev/null 2>&1 # exit 2
 exo: No writer id configured for this clone; refusing to write. Set it once per clone with: git config --local exo.writer <id>  (lower case letters, digits and '-', 1-32 characters, e.g. mac or relay)
 ```
 
+**Refused before writing.** Right after taking the lock, `log` (not `--dry-run`), `confirm`, `undo`,
+`fix` and `import` (not `--dry-run`) check the repository and exit 2, writing nothing, when
+
+| code | the problem |
+|---|---|
+| `vault-not-toplevel` | the vault root is not the top level of its git repository (`exo: the vault /tmp/outer/vault is not the top level of its git repository (/tmp/outer); refusing to write a second Metrics/ tree there. Nothing written. Run exo from the repository's top level, or pass --vault /tmp/outer`) |
+| `detached-head` | `HEAD` is not on a branch |
+| `operation-in-progress` | a rebase, merge, cherry-pick or revert is under way |
+| `unmerged-index` | the index has unmerged entries |
+
+Reading commands are unaffected, and work with `--vault` below the top level.
+
+```sh example writes
+git -C /tmp/exo-demo checkout --detach
+echo '{"text": "weight 82", "events": [{"name": "weight", "value": 82}]}' | exo --vault /tmp/exo-demo log 2>&1 # exit 2
+```
+
+```text
+exo: HEAD is detached (not on a branch); a commit made now would be lost from the branch. Nothing written. Check out the branch first, e.g. git switch main, then run exo again
+```
+
+**Commits.** A write appends first and commits second. If another git process holds `index.lock`,
+exo waits for it with backoff (`EXO_INDEX_LOCK_TIMEOUT` seconds, default 10). If the commit fails
+for good (a pre-commit hook rejects it, or the lock stays), exo unstages exactly its own paths, the
+lines stay on disk, and the outcome is `commit-rejected`: stdout and the exit code are those of a
+success, with `Stored locally; push pending (commit-rejected).` as the last line, and stderr gets
+
+```
+exo: warning: the records are stored in the vault but NOT committed; they will go into a later commit.
+git commit failed (pre-commit hook?): <the hook's output>
+```
+
+A metric note that the written records reference, that exists on disk and is untracked in git (made
+by hand, or left by an interrupted `confirm`) is committed together with the records; a tracked note
+with uncommitted edits never is.
+
 ### `exo log [--dry-run] [--no-sync]`
 
 Reads one JSON batch on stdin: the user's message and the events extracted from it.
@@ -414,22 +456,23 @@ Reads one JSON batch on stdin: the user's message and the events extracted from 
 | `text` | required, non-empty: the user's message, verbatim |
 | `events` | required, non-empty array |
 | `dedupe` | optional: the capture gets `dedupe_key = <dedupe>`, event *i* (1-based, position in this batch) gets `<dedupe>:<i>` |
-| `tz` | optional IANA zone for the events; default `git config exo.tz`, then the system zone |
+| `tz` | optional IANA zone for the events; default `git config exo.tz`, then the system zone. A name that differs from the zone database's only by case is stored with its capitalisation (`europe/kyiv` becomes `Europe/Kyiv`); one zone name is never replaced by another |
 
 | event field | |
 |---|---|
-| `metric` | a metric id. Exactly one of `metric` and `name` is required. A valid id that no note declares is treated as a proposal for a new metric |
+| `metric` | a metric id. Exactly one of `metric` and `name` is required. A declared id is used as is. Any other value is resolved like a `name` (exact id, title or alias; a close match asks `"sport.boxin" → did you mean sport.boxing? (metric)`); if nothing is close it is a proposal for a new metric when it is a valid id |
 | `name` | a free-form name, resolved against metric ids, titles and aliases |
 | `value`, `unit` | the quantity and its unit. A value without a unit is taken in the metric's own unit |
 | `attrs` | object. For a metric that declares `entity`, the value of that attribute is resolved like a name and replaced by the canonical entity name; events without that attribute are stored as they are |
-| `at` | an instant with `Z`/offset, a local `YYYY-MM-DDTHH:MM[:SS]` in `tz`, or a date `YYYY-MM-DD` (12:00 local). Omitted: the time of the `exo log` call (`EXO_NOW` or the clock) |
+| `at` | an instant with `Z`/offset, a local `YYYY-MM-DDTHH:MM[:SS]` in `tz`, or a date `YYYY-MM-DD` (12:00 local). Omitted: the time of the `exo log` call (`EXO_NOW` or the clock). It must lie between 2000-01-01 and two days after now (`at-out-of-range`) |
 | `same_as` | string: "the unresolved name in this event means this existing metric or entity". Turns a creation into a question |
+| `create` | boolean. With `true`, a name in this event that does not resolve exactly is not compared with look-alikes: it goes straight to a creation proposal (still confirmed with `exo confirm`). Nothing changes for a name that resolves exactly. It is the user's answer "no, it is new" to a did-you-mean question. `create` together with `same_as` is an error (`create-and-same-as`) |
 | `suggest` | object: the declaration to propose if something must be created. For a metric: `metric`, `title`, `value_type`, `unit`, `agg`, `entity` (strings), `aliases` (list of strings). For an entity: `tags`, `aliases`. Without `suggest.metric` the id of a new metric is `misc.<slug of the name>`, so a name with no Latin letters or digits needs one. Value type and unit are inferred from the event's unit (`min` gives duration/min; no unit and no value gives a boolean) |
 
 The batch is checked strictly: an unknown field, at the top level, in an event or in `suggest`, is an
-error. `null` counts as absent for `dedupe`, `tz`, `metric`, `name`, `value`, `unit`, `at`, `same_as`
-and `suggest`; `attrs` must be an object when present. Every problem of the batch is collected and
-listed together, with the event number (1-based) and the field.
+error. `null` counts as absent for `dedupe`, `tz`, `metric`, `name`, `value`, `unit`, `at`, `same_as`,
+`create` and `suggest`; `attrs` must be an object when present. Standard input must be valid UTF-8 (`invalid-utf8`); a name with no letter or digit is `bad-name`.
+Every problem of the batch is collected and listed together, with the event number (1-based) and the field.
 
 Outcomes, in this order of precedence: any error gives `error`; otherwise anything that needs the
 user gives `pending`; otherwise a batch whose events are all already in the log gives `duplicate`;
@@ -580,12 +623,13 @@ The question kinds (`decisions[].kind` in JSON):
 |---|---|---|
 | `alias` with `reason: "close"` | `"pull-ups" → did you mean "pull-up"? (gym.set exercise)` | a close match for an entity (`(metric)` for a metric name) |
 | `alias` with `reason: "same_as"` | `"pull" → same as "cable pull vertical"? (gym.set exercise)` | the batch said what the name means |
+| `alias`, name matches several targets exactly | `"press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?` | an ambiguous name. Three or more read `matches "a", "b" and "c"`; metrics are written unquoted. The decision's `candidates` (JSON) lists them all |
 | `create_entity` | `Create exercise "dips" under gym.set (tags chest, push)` | a new entity |
 | `create_metric` | `Create metric sport.sparring: duration in min, sum, alias "sparring"` | a new metric |
 
 JSON: `{"status":"pending","proposal":"<id>","expires_at":"<instant>","decisions":[…],"message":"…"}`;
 each decision has `kind`, `events` (the 1-based numbers of the events it concerns) and `question`
-(the text above) next to its own fields (`alias`, `metric`, `entity_kind`, `name`, `reason`, `tags`,
+(the text above) next to its own fields (`alias`, `metric`, `entity_kind`, `name`, `reason`, `candidates`, `tags`,
 `aliases`, `def` for a new metric). With `--dry-run` the text starts `Dry run: nothing was stored and
 nothing was parked.`, then `Confirmation would be needed:`, and the JSON has `"proposal":null`,
 `"expires_at":null` and `"dry_run":true`. Several events asking for the same thing are one question;
@@ -594,6 +638,55 @@ two events that ask for conflicting things (the same name mapped two ways) are a
 Sending the same message again with the same `dedupe` returns the live proposal when the batch and
 the questions are identical. Sending it corrected replaces the parked proposal: the old one is
 deleted and a new id is returned.
+
+The answer "no, it is new" to a did-you-mean question is `"create": true` on that event. The
+look-alike `pull-up` is not offered; the new exercise is proposed:
+
+```sh example writes
+exo --vault /tmp/exo-demo log <<'EOF'
+{"text": "pull-ups 10", "events": [{"metric": "gym.set", "attrs": {"exercise": "pull-ups", "reps": 10}, "create": true}]}
+EOF
+```
+
+```text normalized
+Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
+1. Create exercise "pull-ups" under gym.set
+Ask the user once. If they agree: exo confirm <id>
+Otherwise resend the batch with corrections.
+```
+
+A name that two exercises share is a question that names both. Here another clone has declared
+the alias `press` for two exercises (the file is written by hand for the example); confirming
+records the answer, and the next `press` resolves to `bench press` without asking:
+
+```sh example writes
+cat >> /tmp/exo-demo/Metrics/registry/other.jsonl <<'EOF'
+{"kind":"entity","id":"01M83XJ880AAAAAAAAAAAAAAA1","recorded_at":"2026-11-20T10:00:00.000Z","src":"other","metric":"gym.set","entity_kind":"exercise","name":"bench press","tags":["chest"],"aliases":["press"]}
+{"kind":"entity","id":"01M83XJ880AAAAAAAAAAAAAAA2","recorded_at":"2026-11-20T10:00:00.000Z","src":"other","metric":"gym.set","entity_kind":"exercise","name":"overhead press","tags":["shoulders"],"aliases":["press"]}
+EOF
+exo --vault /tmp/exo-demo log 2>/dev/null <<'EOF'
+{"text": "press 8x40", "events": [{"metric": "gym.set", "attrs": {"exercise": "press", "reps": 8, "kg": 40}}]}
+EOF
+exo --vault /tmp/exo-demo confirm <proposal-id> | head -3
+exo --vault /tmp/exo-demo log <<'EOF'
+{"text": "press 8x40", "events": [{"metric": "gym.set", "attrs": {"exercise": "press", "reps": 8, "kg": 40}}]}
+EOF
+```
+
+```text normalized
+Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
+1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?
+Ask the user once. If they agree: exo confirm <id>
+Otherwise resend the batch with corrections.
+Logged 1 event · capture <id>
+gym.set · 2026-11-23
+  bench press: 8×40 kg
+Logged 1 event · capture <id>
+gym.set · 2026-11-23
+  bench press: 8×40 kg
+Undo: exo undo <id>
+Stored locally; push pending (no-sync).
+```
 
 **Errors.** Every problem is listed at once, on stderr in text mode, exit 1, nothing written:
 
@@ -616,7 +709,7 @@ Nothing logged: the batch has 5 problems.
 - unknown batch field "colour" (allowed: text, dedupe, tz, events)
 - event 1: value 2000 min is outside the allowed range 0 < min ≤ 1440 (metric sport.boxing)
 - event 2: attrs.reps -3 is outside the allowed range 1..1000
-- event 3: unknown field "extra" (allowed: metric, name, value, unit, attrs, at, same_as, suggest)
+- event 3: unknown field "extra" (allowed: metric, name, value, unit, attrs, at, same_as, create, suggest)
 - event 3: give either "metric" or "name", not both
 ```
 
@@ -634,7 +727,14 @@ new entity and `alias` for each confirmed close match or `same_as` (an alias tha
 is skipped).
 
 All of them, and the capture, carry the capture id of this confirmation, and `created` carries the
-proposal id. Events without `at` keep the time of the original `exo log` (`ts`); their `recorded_at`
+proposal id. A confirmation that answers an ambiguous question also appends an `alias-removed` for
+every learned alias of that name that points at another target.
+
+The capture id is fixed when `exo log` parks the batch, so `exo confirm` is resumable: after an
+interrupted run, a second confirm writes only what is missing and commits everything; after
+`commit-rejected` the proposal is kept, and the next confirm commits what is on disk. A note at the
+metric's path that is identical to the proposed one is accepted; a different one makes the proposal
+stale. Events without `at` keep the time of the original `exo log` (`ts`); their `recorded_at`
 is the time of the confirmation.
 
 ```sh example writes
@@ -728,7 +828,7 @@ exo --vault /tmp/exo-demo log --json <<'EOF'
 EOF
 exo --vault /tmp/exo-demo undo <capture-id> --text "that was a mistake"
 exo --vault /tmp/exo-demo undo <capture-id> # exit 1
-exo --vault /tmp/exo-demo query "select text from captures where src = 'demo' order by id"
+exo --vault /tmp/exo-demo query "select text from captures where src = 'demo' order by text"
 ```
 
 ```text normalized
@@ -750,8 +850,8 @@ whose events are all gone (`already undone`); `last` when this writer has nothin
 ### `exo fix <event-id> key=value… [--text "<user message>"] [--no-sync]`
 
 Corrects one event by appending one `supersede` record that carries the full corrected event (the
-live version of the event with the changes applied; same `id`, `recorded_at`, `src`, `session`,
-`capture` and `dedupe_key`, `date` recomputed). With `--text`, a `capture` record for the correction
+live version of the event with the changes applied; same `id`, `recorded_at`, `src`, `capture` and
+`dedupe_key`; `date` recomputed). With `--text`, a `capture` record for the correction
 request is appended first and referenced. The record goes to the running clone's event file, whoever
 wrote the event; the inner event keeps its original `src`.
 
@@ -765,15 +865,17 @@ wrote the event; the inner event keeps its original `src`.
 
 A key may be given once. The corrected event is validated like a new one, with one difference: an
 entity attribute must resolve exactly (there is nobody to ask), so a close or unknown name is an
-error. `session` and `set_index` are kept. The supersede with the greatest id wins, so when an event
+error. A set that ends up on another date, metric or exercise joins that day's session and continues
+its `set_index`, by the rules of `exo log`, unless the command sets `set_index=`; both are reported as
+changes. The supersede with the greatest id wins, so when an event
 was already corrected its new record is given an id from the millisecond after the newest earlier
 correction, and the latest fix wins even within one millisecond.
 
 Text: `Fixed event <id> · <metric>`, then one line per change, `  <field>: <old> → <new>` (`(unset)` for
-an absent value; the fields are `metric`, `value`, `at`, `date` and attribute names), then the sync
+an absent value; the fields are `metric`, `value`, `at`, `date`, `session` and attribute names), then the sync
 line. With `--json`:
 `{"status":"fixed","event":{…},"changes":[{"field":"kg","from":60,"to":62.5}],"sync":{…}}`.
-An invalid result prints `exo fix: the corrected event is invalid (N problems). Nothing written.` and
+An invalid result prints `exo: fix: the corrected event is invalid (N problems). Nothing written.` and
 the problems on stderr (with `--json`: `{"status":"error","errors":[…]}` on stdout), exit 1.
 
 ```sh example writes
@@ -791,9 +893,9 @@ Fixed event <id> · gym.set
   kg: (unset) → null
   reps: 8 → 9
 Stored locally; push pending (no-sync).
-exo fix: the corrected event is invalid (1 problem). Nothing written.
+exo: fix: the corrected event is invalid (1 problem). Nothing written.
 - attrs.reps 0 is outside the allowed range 1..1000
-exo: exo fix: nothing to change; event <id> already has these values
+exo: fix: nothing to change; event <id> already has these values
 ```
 
 Other errors (exit 1): no id, no `key=value`, an argument that is not `key=value`, an id that is not
@@ -801,7 +903,7 @@ a ULID, `unit=` without `value=`; an event that was deleted (`was deleted (undon
 fix`), a capture id (`is a capture, not an event`), an unknown id (`no live event`), and a fix that
 changes nothing.
 
-### `exo query "<sql>" [--json] [--limit N]`
+### `exo query "<sql>" [--json] [--limit N] [--timeout <seconds>]`
 
 Read-only SQLite over five views. Exactly one statement, which must be `SELECT` or `WITH … SELECT`.
 It takes no lock and needs no writer id.
@@ -869,14 +971,24 @@ refused too: write `"release"` or `[release]` to use it as a name. The database 
 `{"status":"error","code":"…","message":"…"}` on stdout (`--json`); the codes are `bad-sql`,
 `empty-query`, `multiple-statements`, `not-select`, `forbidden-keyword`, `sql-error`.
 
+The query runs in a supervised child process (about 0.1 s per query), so a runaway query cannot hang
+the caller. `--timeout <seconds>` (default `EXO_QUERY_TIMEOUT`, else 10) stops it with
+`exo: query exceeded the time limit of <n> s and was stopped`; output beyond `EXO_QUERY_MAX_BYTES`
+(default 10,000,000) stops it with `exo: query output exceeded <n> bytes and was stopped`. Both exit 1,
+print nothing of a partial result, and with `--json` give the codes `query-timeout` and
+`query-output-limit`. The engine has a 128 MiB heap limit, so one enormous value fails with
+`out of memory`.
+
 ```sh example
 exo --vault fixtures/vault query "delete from events" 2>&1 # exit 1
 exo --vault fixtures/vault --json query "select release from events" # exit 1
+exo --vault fixtures/vault query "with recursive c(n) as (select 1 union all select n+1 from c) select count(*) from c" --timeout 1 2>&1 # exit 1
 ```
 
 ```text
 exo: only SELECT or WITH … SELECT is allowed, found "delete"
 {"status":"error","code":"forbidden-keyword","message":"keyword RELEASE is not allowed in a read-only query"}
+exo: query exceeded the time limit of 1 s and was stopped
 ```
 
 ### `exo status [--period week|month] [--json]`
@@ -947,10 +1059,13 @@ ok: 0 errors, 0 warnings, 5 files checked
 | `icloud-placeholder` | a `.<name>.icloud` placeholder under `events/` or `registry/` |
 | `unexpected-file` | anything else under `events/` and `registry/` that is not `<YYYY-MM>/<writer>.jsonl` or `<writer>.jsonl` (a stray file or folder, a bad month or writer name, nesting too deep); `.gitkeep` is allowed |
 | `bad-front-matter`, `unclosed-front-matter`, `bad-value-type`, `bad-agg`, `bad-unit`, `bad-type`, `bad-goal`, `bad-entity`, `bad-metric` | an invalid metric note (a top-level `Metrics/*.md` whose front matter cannot be read is an error even when it is not a metric note) |
-| `unreadable` | a staged file whose content cannot be read from the index |
+| `crlf-line-ending` | a line ends with a carriage return (both modes) |
+| `file-deleted` | `--staged` only: the commit deletes a valid event or registry file. Deleting an invalid path such as a conflict copy is allowed |
+| `not-append-only` | `--staged` only: a committed line was changed or removed; names the first changed line |
+| `unreadable` | a staged file whose content cannot be read from git |
 
 **Warnings** (they never fail the check, except with `--strict`): `duplicate-id`, `dangling-target`
-(see "Resolved view"), and the registry conflicts `alias-conflict`, `entity-conflict`,
+(see "Resolved view"), `older-problems` (`--staged` only), and the registry conflicts `alias-conflict`, `entity-conflict`,
 `entity-kind-mismatch`, `unknown-entity`, `duplicate-metric`, `file-name-mismatch`.
 
 Text output is one line per finding, sorted by file and line, then a summary:
@@ -964,14 +1079,17 @@ ok|failed: N error(s), N warning(s), N file(s) checked
 not counted. With `--json`: `{"status":"ok"|"failed","files":N,"errors":[{"file":"…","line":N,"code":"…","message":"…"}],"warnings":[…]}`;
 `file` and `line` are left out when a finding has none.
 
-`--staged` checks only the staged event and registry files (added, copied, modified or renamed,
-`.gitkeep` excluded), reading their content from the index, not from the working tree. Metric notes
-and the whole-log warnings come from the working tree, and a problem in a metric note is only a
-warning here, so a commit that stages events is not blocked by a note. When nothing is staged it
-prints `Nothing to check: no event or registry files are staged.` (JSON: `"files":0`). This is what
-the pre-commit hook runs. It assumes the vault is the root of its git repository; for a vault that
-is a subdirectory of a larger repository, staged paths do not start with `Metrics/` and are not
-checked.
+`--staged` validates what the commit adds, and requires that it only appends. It compares the
+staged event and registry files (`.gitkeep` excluded) in the git index with `HEAD`: a new file is
+checked line by line; when the `HEAD` version is a byte prefix of the staged one only the appended
+lines are checked, with their real line numbers (a `HEAD` file without a final newline followed by
+`\n` and new lines is accepted); anything else is `not-append-only`, and a deleted file is
+`file-deleted`. Problems in the already committed part are one `older-problems` warning per file.
+Metric notes and the whole-log warnings come from the working tree, and a problem in a metric note
+is only a warning here, so a commit that stages events is not blocked by a note. When nothing is
+staged it prints `Nothing to check: no event or registry files are staged.` (JSON: `"files":0`).
+This is what the pre-commit hook runs. It works when the vault is below the top level of its
+repository; the hook itself assumes the vault is the top level.
 
 ```sh example writes
 printf '<<<<<<< HEAD\n' > /tmp/exo-demo/Metrics/events/2026-11/demo.jsonl
@@ -993,7 +1111,7 @@ Writes a `pre-commit` hook into the clone's hooks directory (`git rev-parse --gi
 `core.hooksPath` is honoured). It does not need a released bundle to run, but the hook it writes does.
 The hook, a POSIX `sh` script marked `# exo-hook: pre-commit`:
 
-1. lists the staged files (added, copied, modified, renamed) under `Metrics/events/` and
+1. lists the staged files (added, copied, deleted, modified, renamed) under `Metrics/events/` and
    `Metrics/registry/`, ignoring `.gitkeep`; if there are none it exits 0 at once, so every other
    commit, including edits to metric notes, passes untouched and needs no bun;
 2. otherwise finds bun on `PATH`, then in `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` (commits
@@ -1004,7 +1122,7 @@ The hook, a POSIX `sh` script marked `# exo-hook: pre-commit`:
    missing the commit is rejected with a message to pull it.
 
 A commit is therefore rejected when a staged metrics file has an error (a malformed line, a missing
-final newline, conflict markers, an iCloud conflict copy such as `mac 2.jsonl`, …); warnings do not
+final newline, conflict markers, an edited or deleted committed line, an iCloud conflict copy such as `mac 2.jsonl`, …); warnings do not
 reject it. Running `install` again replaces a hook that carries the marker (`Updated pre-commit
 hook`). A pre-commit hook that exo did not write is left alone (exit 1, code `foreign-hook`) unless
 `--force`, which first renames it to `pre-commit.before-exo` (`.2`, `.3`, … when that name is taken).
@@ -1221,7 +1339,7 @@ The outcome is one line, `Synced.`, `Nothing to commit.` or `Stored locally; pus
 | `conflict` | the rebase or merge conflicted; aborted, the commit stays local, the conflicted paths are named |
 | `dirty-overlap` | uncommitted local edits overlap the incoming changes; the integration was not started |
 | `push-rejected` | the push was refused and the remote did not move, or it kept moving for more than three retries |
-| `commit-rejected` | `git add` or `git commit` failed, for instance the pre-commit hook; the files stay on disk, uncommitted |
+| `commit-rejected` | `git add` or `git commit` failed (the pre-commit hook, or `index.lock` held past `EXO_INDEX_LOCK_TIMEOUT`); exo's paths are unstaged again, the files stay on disk, and stderr carries a warning (see "Commits") |
 | `operation-in-progress` | a rebase, merge, cherry-pick or revert was already under way, or the index has unmerged entries; nothing was committed |
 | `integrate-failed` | the rebase or merge failed for another reason, or `git merge-tree` is unavailable; aborted, the commit stays local |
 | `nothing-to-commit` | the files had no changes (printed as `Nothing to commit.`) |
@@ -1251,8 +1369,8 @@ The harness runs a script against a throwaway bare remote and clones, prints `PA
 each check and a `TOTAL:` line, and exits non-zero if any check fails (2 for a missing argument):
 
 ```sh
-bash test/sync-sh/test-sync.sh test/sync-sh/sync.sh
-bash test/sync-sh/test-sync.sh ~/knowledge_base/sync.sh    # a deployed copy
+bun run test:sync                                           # the copy in this repository
+bash test/sync-sh/test-sync.sh ~/knowledge_base/sync.sh    # any other copy
 ```
 
 It takes about a minute (219 checks at the time of writing) and keeps its scratch clones under
@@ -1280,5 +1398,8 @@ synthetic export `packages/cli/test/fixtures/wetware-export.json` shows the shap
 | `EXO_LOCK_TIMEOUT` | seconds to wait for the lock (default 60; `sync.sh`: 300) |
 | `EXO_LOCK_STALE_SECONDS` | stale age threshold (default 600) |
 | `EXO_GIT_TIMEOUT` | seconds before a fetch or push is given up (default 30) |
+| `EXO_INDEX_LOCK_TIMEOUT` | seconds to wait for another git process's `index.lock` before a commit fails (default 10) |
+| `EXO_QUERY_TIMEOUT` | default of `exo query --timeout`, in seconds (default 10) |
+| `EXO_QUERY_MAX_BYTES` | output limit of `exo query` (default 10,000,000) |
 | `EXO_BIN` | for the pre-commit hook: the script to run instead of `Metrics/tools/exo.js` |
 | `EXO_VAULT`, `EXO_BRAIN` | defaults for `bun run release --vault` and `--brain` |
