@@ -442,14 +442,23 @@ exo: warning: the records are stored in the vault but NOT committed; they will g
 git commit failed (pre-commit hook?): <the hook's output>
 ```
 
-Every commit also takes along any untracked or modified file with a valid name under
-`Metrics/events/` and `Metrics/registry/` that an earlier interrupted or rejected write left
-uncommitted (conflict copies are never included), and a write with nothing new to write (a duplicate
-`exo log`, an already applied `exo confirm`, an `exo import` with nothing to import) still commits
-such leftovers. An untracked metric note is committed with the records only when its file name is
-exactly `<metric id>.md` for a metric the records reference and no tracked note already defines that
-metric; a tracked note with uncommitted edits never is. See "When something goes wrong" when a
-commit keeps being rejected.
+Every commit also takes along log files that an earlier interrupted or rejected write left
+uncommitted, but only clean leftovers: a file under `Metrics/events/` or `Metrics/registry/` that is
+untracked, or a pure append to the committed version, with every added line valid (the checks the
+hook applies). This holds for a write with nothing new to write too (a duplicate `exo log`, an
+already applied `exo confirm`, an `exo import` with nothing to import). Any other dirty log file (a
+changed committed line, an invalid uncommitted line, in any writer's file) is left exactly as it is,
+not staged, and reported on stderr once per file and write; it does not block the commit of exo's own
+records:
+
+```
+exo: warning: Metrics/events/2026-11/mac.jsonl was not committed and is left as it is (not staged): an uncommitted line is not valid (invalid-json at line 33). Look at it with git diff -- Metrics/events/2026-11/mac.jsonl; a changed committed line is restored with git checkout -- Metrics/events/2026-11/mac.jsonl; an invalid uncommitted line is removed by hand (README "When something goes wrong").
+```
+
+The one case that still ends in `commit-rejected` is an invalid uncommitted line in the very file the
+current write appends to. An untracked metric note is committed with the records only when its file
+name is exactly `<metric id>.md` for a metric the records reference and no tracked note already
+defines that metric; a tracked note with uncommitted edits never is.
 
 ### `exo log [--dry-run] [--no-sync]`
 
@@ -652,12 +661,13 @@ nothing was parked.`, then `Confirmation would be needed:`, and the JSON has `"p
 `"expires_at":null` and `"dry_run":true`. Several events asking for the same thing are one question;
 two events that ask for conflicting things (the same name mapped two ways) are an error.
 
-Sending the same message again returns the live proposal when the batch and the questions are
-identical (same `dedupe`, or identical content when there is none). Sending it corrected replaces the
-parked proposal: the old one is deleted and a new id is returned. When `exo log` then logs a batch
-for which a proposal is parked (the user answered the question another way, for example by declaring
-the entity), it uses that proposal's capture id and removes the proposal, so a later
-`exo confirm <id>` reports an unknown proposal.
+Sending the same message again with the same `dedupe` returns the unanswered proposal when the batch
+and the questions are identical; sent corrected, it replaces the parked proposal (the old one is
+deleted, a new id is returned). Without a `dedupe`, an identical batch is a new request: it gets a
+fresh proposal id and the old proposal is removed (`exo confirm <old id>` is then an unknown
+proposal), or, if its names now resolve, it is logged at the current time under a new capture.
+`exo log` completes a parked proposal only when an `exo confirm` of it was under way and was
+interrupted; it then does what `exo confirm` would do and prints the same output.
 
 The answer "no, it is new" to a did-you-mean question is `"create": true` on that event. The
 look-alike `pull-up` is not offered; the new exercise is proposed:
@@ -741,6 +751,8 @@ punctuation), for example `"pull up"` with `"create": true` next to `pull-up`:
 - event 1: cannot propose a new exercise "pull up" under gym.set: "pull up" looks like the existing exercise "pull-up" but is not the same name; if it is the same thing, send "same_as": "pull-up"; if not, use a visibly different name
 ```
 
+a word that mixes Latin letters with Cyrillic or Greek ones (`mixed-script-name`; words wholly in one
+alphabet are fine in any combination): `event 1: cannot propose a new exercise "rоw" under gym.set: the word "rоw" in "rоw" mixes Latin with Cyrillic or Greek letters (the letter "о" is Cyrillic); retype the word in one alphabet`;
 and a `same_as` that contradicts what the name already means (`same-as-mismatch`); the message says
 which capture taught the current meaning and that undoing it (`exo undo <that capture>`) changes
 the answer.
@@ -781,6 +793,7 @@ exo --vault /tmp/exo-demo log <<'EOF'
 }
 EOF
 exo --vault /tmp/exo-demo confirm <proposal-id>
+exo --vault /tmp/exo-demo confirm <proposal-id>
 exo --vault /tmp/exo-demo entities --metric gym.set
 ```
 
@@ -802,6 +815,7 @@ Learned: "pull-ups" = "pull-up" (gym.set exercise)
 Created exercise "dips" under gym.set
 Undo: exo undo <id>
 Stored locally; push pending (no-sync).
+Already logged: all 3 entries of this message are in the log (capture <id>). Nothing written.
 | metric | kind | name | tags | aliases |
 | --- | --- | --- | --- | --- |
 | gym.set | exercise | dips | chest, push |  |
@@ -824,11 +838,12 @@ exo --vault /tmp/exo-demo confirm 01KAN0A0000000000000000000 2>&1 # exit 1
 exo: no pending proposal 01KAN0A0000000000000000000 in this clone (it was never made here, was already confirmed, or expired); nothing written. Resend the batch with exo log
 ```
 
-When the batch's events are already in the log (for instance after `exo log` logged it), `exo confirm`
-commits whatever is left uncommitted, removes the proposal and reports `Already logged…` with exit 0.
+A completed proposal is remembered until its original expiry (`<id>.done.json` beside the pending
+files), so a redelivered "yes" is harmless: `exo confirm <id>` exits 0 with `Already logged: … (capture
+<id>). Nothing written.` (`{"status":"duplicate",…,"capture":"<id>"}` with `--json`).
 
 Errors (exit 1, nothing written): an id that is not a ULID (`bad-proposal-id`); an id that is
-unknown in this clone, already confirmed or expired (`unknown-proposal`, `expired-proposal`; an
+never issued in this clone (`unknown-proposal`), or expired (`expired-proposal`; an
 expired proposal is deleted); a **stale** proposal (`stale-proposal`), meaning the registry changed
 since it was made (the entity now exists, the note exists, an alias now means something else) —
 it is rejected with the reasons listed and kept until it expires, so resend the batch with
@@ -1411,8 +1426,9 @@ Only what the tool cannot recover by itself. Nothing below loses data.
 
 **`Stored locally; push pending (commit-rejected)`.** The records are in the file but not committed.
 Read the warning on stderr, which carries git's and the hook's own words. The usual cause is that the
-pre-commit hook found a bad line among the uncommitted lines of a log file, for example a half-written
-line after a crash. Such a line was never committed, so removing it by hand does not break the
+pre-commit hook found a bad line among the uncommitted lines of the log file this write appends to,
+for example a half-written line after a crash. (A bad uncommitted line in any other log file does not
+reject the commit; exo leaves that file alone and warns, see "Commits".) Such a line was never committed, so removing it by hand does not break the
 append-only rule: delete exactly the lines `exo check` reports in the UNCOMMITTED part of the file
 (compare with `git diff`), run `exo check`, and the next exo write commits everything. Never edit or
 remove a line that is already committed. When the message is `index.lock`, another git process holds
