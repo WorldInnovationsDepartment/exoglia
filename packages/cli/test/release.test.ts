@@ -1,0 +1,207 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { builtinModules } from "node:module";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { cleanupTemps, tempDir } from "./helpers/repo.ts";
+
+const ROOT = resolve(import.meta.dir, "..", "..", "..");
+const SCRIPT = join(ROOT, "scripts", "release.ts");
+const SKILL = join(ROOT, "skills", "metrics");
+const VERSION = (JSON.parse(readFileSync(join(ROOT, "packages", "cli", "package.json"), "utf8")) as { version: string }).version;
+
+afterAll(cleanupTemps);
+
+function release(args: string[], env: Record<string, string> = {}) {
+  const r = Bun.spawnSync(["bun", SCRIPT, ...args], { cwd: ROOT, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+function makeVault(): { vault: string; brain: string } {
+  const root = tempDir("exo-rel-");
+  const vault = join(root, "vault");
+  const brain = join(root, "brain");
+  mkdirSync(join(vault, "Metrics"), { recursive: true });
+  mkdirSync(join(brain, "packs", "personal", "skills"), { recursive: true });
+  return { vault, brain };
+}
+
+function files(dir: string, rel = ""): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...files(dir, r));
+    else out.push(r);
+  }
+  return out.sort();
+}
+
+/** Every file under `dir` with its size and mtime, to prove nothing changed. */
+function snapshot(dir: string): string {
+  return files(dir).map((f) => `${f}:${statSync(join(dir, f)).size}:${statSync(join(dir, f)).mtimeMs}`).join("\n");
+}
+
+function sameAsSource(dest: string): void {
+  expect(files(dest)).toEqual(files(SKILL));
+  for (const f of files(SKILL)) {
+    expect(Buffer.compare(readFileSync(join(dest, f)), readFileSync(join(SKILL, f)))).toBe(0);
+  }
+}
+
+const placed = makeVault();
+let first: ReturnType<typeof release>;
+let isolated: string;
+
+beforeAll(() => {
+  first = release(["--vault", placed.vault, "--brain", placed.brain]);
+  isolated = tempDir("exo-iso-");
+  copyFileSync(join(placed.vault, "Metrics", "tools", "exo.js"), join(isolated, "exo.js"));
+}, 60_000);
+
+/** Runs the released file from a directory without node_modules anywhere above it. */
+function runIsolated(args: string[], env: Record<string, string> = {}) {
+  const r = Bun.spawnSync(["bun", join(isolated, "exo.js"), ...args], {
+    cwd: placed.vault,
+    env: { PATH: process.env.PATH ?? "", HOME: isolated, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+describe("release into temp vault and brain", () => {
+  test("exits 0 and writes the bundle and three identical skill copies", () => {
+    expect(first.code).toBe(0);
+    expect(first.out).toContain(`exo ${VERSION}`);
+    expect(first.out).toMatch(/sqlite: 3\.\d+/);
+    expect(existsSync(join(placed.vault, "Metrics", "tools", "exo.js"))).toBe(true);
+    expect((statSync(join(placed.vault, "Metrics", "tools", "exo.js")).mode & 0o777).toString(8)).toBe("644");
+    sameAsSource(join(placed.vault, ".claude", "skills", "metrics"));
+    sameAsSource(join(placed.vault, ".agents", "skills", "metrics"));
+    sameAsSource(join(placed.brain, "packs", "personal", "skills", "metrics"));
+    expect(files(join(placed.vault, "Metrics", "tools"))).toEqual(["exo.js"]);
+  });
+
+  test("the released file is a single file with a shebang and no unresolved imports", () => {
+    const text = readFileSync(join(placed.vault, "Metrics", "tools", "exo.js"), "utf8");
+    expect(text.startsWith("#!/usr/bin/env bun\n")).toBe(true);
+    expect(text).not.toMatch(/from\s+["']sql\.js["']/);
+    expect(text).not.toMatch(/from\s+["']@exoglia/);
+    const builtins = new Set([...builtinModules, ...builtinModules.map((m) => `node:${m}`)]);
+    const specs = [...text.matchAll(/(?:^|\s)(?:import|export)\s[^;]*?\sfrom\s+["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/gm)]
+      .map((m) => m[1] ?? m[2]!);
+    const bad = specs.filter((s) => !builtins.has(s) && !s.startsWith("bun:"));
+    expect(bad).toEqual([]);
+  });
+
+  test("runs from an isolated directory: --version", () => {
+    const r = runIsolated(["--version"]);
+    expect(r.err).toBe("");
+    expect(r.out).toBe(`exo ${VERSION}\n`);
+    expect(r.code).toBe(0);
+  });
+
+  test("the inlined wasm works: self-test passes", () => {
+    const r = runIsolated([], { EXO_SELFTEST: "1" });
+    expect(r.code).toBe(0);
+    const m = /^selftest ok (\d+)\.(\d+)\.(\d+)$/.exec(r.out.trim());
+    expect(m).not.toBeNull();
+    expect(Number(m![1]) * 1000 + Number(m![2])).toBeGreaterThanOrEqual(3046);
+  });
+
+  test("command dispatch works in the bundle", () => {
+    // The bundle reaches the dispatcher; dynamic command imports are covered by the build.
+    const r = runIsolated(["nosuchcommand"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("unknown command");
+  });
+});
+
+describe("options", () => {
+  test("running twice is idempotent and removes stale skill files", () => {
+    const v = makeVault();
+    expect(release(["--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    const dests = [
+      join(v.vault, ".claude", "skills", "metrics"),
+      join(v.vault, ".agents", "skills", "metrics"),
+      join(v.brain, "packs", "personal", "skills", "metrics"),
+    ];
+    for (const d of dests) {
+      writeFileSync(join(d, "stale.md"), "old");
+      mkdirSync(join(d, "old-dir"));
+      writeFileSync(join(d, "old-dir", "x.md"), "old");
+      writeFileSync(join(d, "SKILL.md"), "tampered");
+    }
+    expect(release(["--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    for (const d of dests) sameAsSource(d);
+    const bundle1 = readFileSync(join(v.vault, "Metrics", "tools", "exo.js"));
+    expect(release(["--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    expect(Buffer.compare(bundle1, readFileSync(join(v.vault, "Metrics", "tools", "exo.js")))).toBe(0);
+    for (const d of dests) sameAsSource(d);
+  }, 60_000);
+
+  test("--dry-run writes nothing outside dist/", () => {
+    const v = makeVault();
+    const before = [snapshot(v.vault), snapshot(v.brain)];
+    const r = release(["--dry-run", "--vault", v.vault, "--brain", v.brain]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("would write");
+    expect([snapshot(v.vault), snapshot(v.brain)]).toEqual(before);
+    expect(existsSync(join(v.vault, "Metrics", "tools"))).toBe(false);
+  });
+
+  test("--no-vault writes nothing outside dist/", () => {
+    const v = makeVault();
+    const before = [snapshot(v.vault), snapshot(v.brain)];
+    const r = release(["--no-vault", "--vault", v.vault, "--brain", v.brain]);
+    expect(r.code).toBe(0);
+    expect([snapshot(v.vault), snapshot(v.brain)]).toEqual(before);
+  });
+
+  test("--no-skill copies only the bundle", () => {
+    const v = makeVault();
+    expect(release(["--no-skill", "--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    expect(existsSync(join(v.vault, "Metrics", "tools", "exo.js"))).toBe(true);
+    expect(existsSync(join(v.vault, ".claude"))).toBe(false);
+    expect(existsSync(join(v.brain, "packs", "personal", "skills", "metrics"))).toBe(false);
+  });
+
+  test("EXO_VAULT and EXO_BRAIN select the targets", () => {
+    const v = makeVault();
+    const r = release([], { EXO_VAULT: v.vault, EXO_BRAIN: v.brain });
+    expect(r.code).toBe(0);
+    expect(existsSync(join(v.vault, "Metrics", "tools", "exo.js"))).toBe(true);
+  });
+
+  test("a missing vault or one without Metrics/ fails before building", () => {
+    const root = tempDir("exo-rel-");
+    const noMetrics = join(root, "plain");
+    mkdirSync(noMetrics);
+    const marker = join(ROOT, "dist", "exo.js");
+    const stamp = existsSync(marker) ? statSync(marker).mtimeMs : 0;
+    for (const vault of [join(root, "missing"), noMetrics]) {
+      const r = release(["--vault", vault]);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("vault");
+    }
+    expect(existsSync(marker) ? statSync(marker).mtimeMs : 0).toBe(stamp);
+  });
+
+  test("a brain without vendor/skills is skipped with a warning", () => {
+    const v = makeVault();
+    const brain = tempDir("exo-brain-");
+    const r = release(["--vault", v.vault, "--brain", brain]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("warning");
+    expect(files(brain)).toEqual([]);
+    sameAsSource(join(v.vault, ".claude", "skills", "metrics"));
+  });
+
+  test("an unknown option fails; --help prints usage", () => {
+    const bad = release(["--frobnicate"]);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err).toContain("unknown option");
+    const help = release(["--help"]);
+    expect(help.code).toBe(0);
+    expect(help.out).toContain("Usage: bun run release");
+  });
+});
