@@ -101,7 +101,7 @@ function ordered(rec: Record<string, unknown>, order: readonly string[]): Record
 /**
  * One record as one compact JSON line, with the trailing newline. Known fields come first in
  * the README order, then unknown extras in their original order. A supersede's inner event is
- * ordered like an event. Newlines inside strings are escaped by JSON, never written raw.
+ * ordered like an event. Newlines inside strings are escaped by JSON, never written raw; so are U+2028, U+2029 and U+0085.
  */
 export function serializeRecord(record: AnyRecord): string {
   const rec = record as unknown as Record<string, unknown>;
@@ -109,7 +109,17 @@ export function serializeRecord(record: AnyRecord): string {
   if (!order) throw new Error(`cannot serialize unknown kind ${JSON.stringify(record.kind)}`);
   const out = ordered(rec, order);
   if (record.kind === "supersede" && isPlainObject(out.event)) out.event = ordered(out.event, FIELD_ORDER.event);
-  return `${JSON.stringify(out)}\n`;
+  return `${escapeLineSeparators(JSON.stringify(out))}\n`;
+}
+
+/**
+ * JSON.stringify leaves U+2028, U+2029 and U+0085 raw inside strings. They are legal JSON, but many
+ * line splitters (Python's str.splitlines for one) treat them as line breaks and would tear the record.
+ * They can only occur inside a string, so escaping them in the finished text changes no parsed value;
+ * a literal backslash + "u2028" was already written as `\\u2028` and is not touched.
+ */
+function escapeLineSeparators(json: string): string {
+  return json.replace(/[\u2028\u2029\u0085]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /** Records as JSONL text: one line each, every line ending with a newline. */

@@ -159,4 +159,43 @@ describe("serializer", () => {
     expect(line).toContain(`"event":{"kind":"event","id":"01KAM8X0000000000000000001","ts":`);
     expect(line).toContain(`"metric":"gym.set","value":3,"attrs":{}`);
   });
+
+  test("U+2028, U+2029 and U+0085 are escaped, never written raw, and parse back unchanged", () => {
+    const text = "a\u2028b\u2029c\u0085d";
+    const c = cap("01KAM8X0000000000000000000", text, { dedupe_key: "k\u2028" });
+    const e = ev({ id: "01KAM8X0000000000000000001", attrs: { "k\u2029ey": ["x\u0085", { deep: "\u2028" }] } });
+    const s = sup("01KAN0A0000000000000000000", e);
+    const out = serializeRecords([c, e, s]);
+    expect(out).not.toMatch(/[\u2028\u2029\u0085]/);
+    expect(out.split("\n")).toHaveLength(4);
+    expect(out.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).toHaveLength(4); // a splitlines-style reader agrees
+    expect(out).toContain('"text":"a\\u2028b\\u2029c\\u0085d"');
+    expect(out).toContain('"k\\u2029ey":["x\\u0085",{"deep":"\\u2028"}]');
+    const back = parseEventFile(out, FILE);
+    expect(back.problems).toEqual([]);
+    expect((back.records[0]!.record as { text: string }).text).toBe(text);
+    expect(back.records.map((x) => x.record)).toEqual([c, e, s]);
+  });
+
+  test("a file that already holds the raw characters still reads, and is rewritten escaped", () => {
+    const raw = `{"kind":"capture","id":"01KAM8X0000000000000000000","recorded_at":"2026-11-19T16:50:02.000Z","src":"relay","text":"a\u2028b"}\n`;
+    const r = parseEventFile(raw, FILE);
+    expect(r.problems).toEqual([]);
+    expect((r.records[0]!.record as { text: string }).text).toBe("a\u2028b");
+    expect(serializeRecords(r.records.map((x) => x.record))).toBe(raw.replace("\u2028", "\\u2028"));
+  });
+
+  test("a backslash followed by u2028 typed literally is preserved as six characters", () => {
+    const text = "x\\u2028y";
+    expect(text).toHaveLength(8);
+    const c = cap("01KAM8X0000000000000000000", text);
+    const out = serializeRecord(c);
+    expect(out).toContain('"text":"x\\\\u2028y"');
+    const back = parseEventFile(out, FILE);
+    expect((back.records[0]!.record as { text: string }).text).toBe(text);
+    // both at once: the literal six characters and the real separator
+    const both = cap("01KAM8X0000000000000000001", "\\u2028\u2028");
+    const back2 = parseEventFile(serializeRecord(both), FILE);
+    expect((back2.records[0]!.record as { text: string }).text).toBe("\\u2028\u2028");
+  });
 });

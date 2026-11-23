@@ -3,6 +3,7 @@ import { builtinModules } from "node:module";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { cleanupTemps, tempDir } from "./helpers/repo.ts";
+import { makeVault as makeTestVault } from "./helpers/vault.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..", "..");
 const SCRIPT = join(ROOT, "scripts", "release.ts");
@@ -204,4 +205,49 @@ describe("options", () => {
     expect(help.code).toBe(0);
     expect(help.out).toContain("Usage: bun run release");
   });
+});
+
+describe("exo query supervision in the released bundle", () => {
+  test("the single file re-runs itself as the worker and enforces the limits", async () => {
+    const built = release(["--no-vault"]);
+    expect(built.code).toBe(0);
+    const bundle = join(ROOT, "dist", "exo.js");
+    expect(existsSync(bundle)).toBe(true);
+    const v = makeTestVault();
+    const run = async (args: string[], env: Record<string, string> = {}) => {
+      const p = Bun.spawn(["bun", bundle, "--vault", v.root, ...args], {
+        env: { ...process.env, ...env },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      return { stdout, stderr, code };
+    };
+    const ok = await run(["query", "select 1 as one"]);
+    expect(ok).toEqual({ stdout: "| one |\n| --- |\n| 1 |\n", stderr: "", code: 0 });
+
+    const token = `BUNDLE_RUNAWAY_${process.pid}`;
+    const t0 = Date.now();
+    const r = await run([
+      "query",
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT '${token}', count(*) FROM c`,
+      "--timeout",
+      "1",
+    ]);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toBe("exo: query exceeded the time limit of 1 s and was stopped\n");
+    expect(Date.now() - t0).toBeLessThan(8000);
+    const ps = Bun.spawnSync(["ps", "-axo", "pid=,command="], { stdout: "pipe" }).stdout.toString();
+    expect(ps.split("\n").filter((l) => l.includes(token))).toEqual([]);
+
+    const big = await run(["--json", "query", "select printf('%.*c',20000000,'x')"]);
+    expect(big.code).toBe(1);
+    expect(JSON.parse(big.stdout)).toEqual({
+      status: "error",
+      code: "query-output-limit",
+      message: "query output exceeded 10000000 bytes and was stopped",
+    });
+  }, 90_000);
 });

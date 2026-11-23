@@ -225,3 +225,139 @@ test("query works in a clone with no writer id and writes nothing", async () => 
   expect(r.stdout).toContain("| 1 |");
   expect(snapshot(v)).toBe(before);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Supervision: the query runs in a worker process that the parent can stop.
+
+const RUNAWAY = (token: string) =>
+  `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT '${token}' as t, count(*) FROM c`;
+
+/** Command lines of every live process that mentions `token`. */
+function alive(token: string): string[] {
+  const out = Bun.spawnSync(["ps", "-axo", "pid=,command="], { stdout: "pipe" }).stdout.toString();
+  return out.split("\n").filter((l) => l.includes(token));
+}
+
+async function runawayProbe(args: string[], token: string) {
+  const v = boxingVault();
+  const t0 = Date.now();
+  const r = await v.exo([...args.slice(0, args.indexOf("@SQL")), "query", RUNAWAY(token), ...args.slice(args.indexOf("@SQL") + 1)]);
+  return { r, ms: Date.now() - t0 };
+}
+
+test("a runaway recursive query is stopped at --timeout with exit 1 and leaves no process behind", async () => {
+  const token = `RUNAWAY_${process.pid}_a`;
+  const { r, ms } = await runawayProbe(["@SQL", "--timeout", "1"], token);
+  expect(r.code).toBe(1);
+  expect(r.stdout).toBe("");
+  expect(r.stderr).toBe("exo: query exceeded the time limit of 1 s and was stopped\n");
+  expect(ms).toBeLessThan(8000);
+  expect(alive(token)).toEqual([]);
+}, 30_000);
+
+test("the runaway query with --json prints one error object", async () => {
+  const token = `RUNAWAY_${process.pid}_b`;
+  const { r } = await runawayProbe(["--json", "@SQL", "--timeout=0.5"], token);
+  expect(r.code).toBe(1);
+  expect(r.stderr).toBe("");
+  expect(r.json).toEqual({
+    status: "error",
+    code: "query-timeout",
+    message: "query exceeded the time limit of 0.5 s and was stopped",
+  });
+  expect(alive(token)).toEqual([]);
+}, 30_000);
+
+test("EXO_QUERY_TIMEOUT sets the default and --timeout overrides it", async () => {
+  const v = boxingVault();
+  const env = { EXO_QUERY_TIMEOUT: "1" };
+  const r = await v.exo(["query", RUNAWAY(`RUNAWAY_${process.pid}_c`)], { env });
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("time limit of 1 s");
+  const bad = await v.exo(["query", "select 1"], { env: { EXO_QUERY_TIMEOUT: "soon" } });
+  expect(bad.code).toBe(1);
+  expect(bad.stderr).toContain("EXO_QUERY_TIMEOUT must be a positive number of seconds");
+  // A generous --timeout lets an ordinary query finish even under a tiny environment default.
+  const ok = await v.exo(["query", "select 1 as one", "--timeout", "60"], { env });
+  expect(ok.code).toBe(0);
+}, 30_000);
+
+test("a single enormous cell is refused quickly and nothing large is printed", async () => {
+  const v = boxingVault();
+  const t0 = Date.now();
+  const r = await v.exo(["query", "select printf('%.*c',200000000,'x')"]);
+  expect(r.code).toBe(1);
+  expect(r.stdout).toBe("");
+  expect(r.stderr.length).toBeLessThan(1000);
+  expect(r.stderr).toContain("out of memory");
+  expect(Date.now() - t0).toBeLessThan(8000);
+  const j = await v.exo(["--json", "query", "select printf('%.*c',200000000,'x')"]);
+  expect(j.code).toBe(1);
+  expect((j.json as { status: string }).status).toBe("error");
+}, 30_000);
+
+test("output over the limit is stopped, nothing partial is printed, and the limit is configurable", async () => {
+  const v = boxingVault();
+  // 20 MB fits SQLite's heap limit, so only the output limit can stop it.
+  const big = await v.exo(["query", "select printf('%.*c',20000000,'x')"]);
+  expect(big.code).toBe(1);
+  expect(big.stdout).toBe("");
+  expect(big.stderr).toBe("exo: query output exceeded 10000000 bytes and was stopped\n");
+  const bigJson = await v.exo(["--json", "query", "select printf('%.*c',20000000,'x')"]);
+  expect(bigJson.code).toBe(1);
+  expect(bigJson.json).toEqual({
+    status: "error",
+    code: "query-output-limit",
+    message: "query output exceeded 10000000 bytes and was stopped",
+  });
+  const small = await v.exo(["query", "select value from events order by ts"], { env: { EXO_QUERY_MAX_BYTES: "20" } });
+  expect(small.code).toBe(1);
+  expect(small.stdout).toBe("");
+  expect(small.stderr).toBe("exo: query output exceeded 20 bytes and was stopped\n");
+  const badEnv = await v.exo(["query", "select 1"], { env: { EXO_QUERY_MAX_BYTES: "0" } });
+  expect(badEnv.code).toBe(1);
+  expect(badEnv.stderr).toContain("EXO_QUERY_MAX_BYTES must be a positive integer");
+}, 60_000);
+
+test("--timeout 0, a negative or a non-numeric value is a usage error", async () => {
+  const v = boxingVault();
+  for (const bad of ["0", "0.0", "-1", "abc", "", "1e3", "NaN", "Infinity"]) {
+    const r = await v.exo(["query", "select 1", "--timeout", bad]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe(`exo: --timeout must be a positive number of seconds, got "${bad}"\n`);
+    expect(r.stdout).toBe("");
+  }
+  const eq = await v.exo(["query", "select 1", "--timeout=-5"]);
+  expect(eq.code).toBe(1);
+  const missing = await v.exo(["query", "select 1", "--timeout"]);
+  expect(missing.code).toBe(1);
+  const j = await v.exo(["--json", "query", "select 1", "--timeout", "0"]);
+  expect(j.code).toBe(1);
+  expect((j.json as { status: string }).status).toBe("error");
+  const dec = await v.exo(["query", "select 1 as one", "--timeout", "30.5"]);
+  expect(dec.code).toBe(0);
+});
+
+test("supervised output is byte-identical to the worker's own output (stdout, stderr, exit code)", async () => {
+  const v = makeVault();
+  const { serializeRecords } = await import("@exoglia/core");
+  v.write(
+    "Metrics/events/2026-11/mac.jsonl",
+    serializeRecords([ev({ metric: "sport.boxing", date: "2026-11-23", value: 40 })]) + '{"kind":"event","tor\n',
+  );
+  const cases: string[][] = [
+    ["query", "select value, 'press' as t from events"],
+    ["--json", "query", "select value from events"],
+    ["query", "select value from events", "--limit", "1"],
+    ["query", "selec 1"],
+    ["--json", "query", "drop view events"],
+    ["query", "select 1 where 0"],
+  ];
+  for (const args of cases) {
+    const supervised = await v.exo(args);
+    const direct = await v.exo(args, { env: { EXO_QUERY_WORKER: "1" } });
+    expect(supervised.code).toBe(direct.code);
+    expect(supervised.stdout).toBe(direct.stdout);
+    expect(supervised.stderr).toBe(direct.stderr);
+  }
+});
