@@ -1,6 +1,6 @@
 // `exo hooks install [--force]`: writes the pre-commit hook that runs `exo check --staged`.
 
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Context } from "../context.ts";
 import { EnvironmentError, EXIT_OK, UsageError } from "../errors.ts";
@@ -71,6 +71,14 @@ async function hooksDir(ctx: Context): Promise<string> {
   return resolve(ctx.root, r.stdout.trim());
 }
 
+function realOrSelf(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 function exists(path: string): boolean {
   try {
     lstatSync(path);
@@ -101,6 +109,18 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       ctx.print(USAGE);
       return EXIT_OK;
     } else throw new UsageError(`hooks install: unknown argument "${a}"\n\n${USAGE}`);
+  }
+
+  // The hook looks for staged files relative to the repository's top level, so it only works
+  // when the vault IS that top level.
+  const top = await runGit(ctx.root, ["rev-parse", "--show-toplevel"]);
+  const topPath = top.code === 0 ? top.stdout.trim() : "";
+  if (topPath && realOrSelf(topPath) !== realOrSelf(ctx.root)) {
+    throw new EnvironmentError(
+      `the vault ${ctx.root} is not the top level of its git repository (${topPath}); ` +
+        `the pre-commit hook only works for a vault at the top level. Nothing installed.`,
+      { code: "vault-not-toplevel" },
+    );
   }
 
   const dir = await hooksDir(ctx);

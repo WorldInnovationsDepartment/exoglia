@@ -375,8 +375,14 @@ export function buildRegistry(input: RegistryInput): Registry {
     if (r.kind !== "alias" && r.kind !== "alias-removed") continue;
     const k = `${r.metric}\u0000${r.entity_kind ?? ""}\u0000${r.name === undefined ? "" : fold(r.name)}\u0000${fold(r.alias)}`;
     const st = aliasStates.get(k) ?? {};
-    if (r.kind === "alias") st.add = l as Located<AliasRecord>;
-    else st.removed = (l as Located<AliasRemovedRecord>).record.id;
+    // Greatest id wins on both sides; records arrive in file order, which is not id order
+    // once two writers have recorded the same alias.
+    if (r.kind === "alias") {
+      if (!st.add || r.id > st.add.record.id) st.add = l as Located<AliasRecord>;
+    } else {
+      const id = (l as Located<AliasRemovedRecord>).record.id;
+      if (st.removed === undefined || id > st.removed) st.removed = id;
+    }
     aliasStates.set(k, st);
   }
   const learned: LearnedAlias[] = [];

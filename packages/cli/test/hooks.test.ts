@@ -282,6 +282,16 @@ describe("bun and exo.js are missing", () => {
 });
 
 describe("exo hooks install", () => {
+  test("a vault below the repository's top level: refused (exit 2), nothing installed", async () => {
+    const v = makeVault();
+    const sub = join(v.root, "nested");
+    mkdirSync(join(sub, "Metrics"), { recursive: true });
+    const r = Bun.spawnSync(["bun", MAIN_TS, "--vault", sub, "hooks", "install"], { cwd: v.root });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toContain("not the top level of its git repository");
+    expect(existsSync(join(v.root, ".git", "hooks", "pre-commit"))).toBe(false);
+  });
+
   test("creates an executable file with the marker; running it again is idempotent", async () => {
     const v = makeVault();
     const path = join(v.root, ".git/hooks/pre-commit");

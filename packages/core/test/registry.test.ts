@@ -148,6 +148,16 @@ describe("spec scenarios", () => {
     expect(stale.resolveEntity("gym.set", "dumbbell press", "exercise").kind).toBe("exact");
   });
 
+  test("the greatest alias id and the greatest alias-removed id decide, whatever the record order", () => {
+    // Two writers recorded the same alias; the files are read in path order, not id order.
+    const newer = alias(13, "dumbbell press", DBP, { capture: CAP1 });
+    const older = alias(11, "dumbbell press", DBP, { capture: CAP1 });
+    const kept = build([...BASE_ENTITIES, newer, older, aliasRemoved(12, "dumbbell press", DBP)]);
+    expect(kept.resolveEntity("gym.set", "dumbbell press", "exercise").kind).toBe("exact");
+    const gone = build([...BASE_ENTITIES, aliasRemoved(14, "dumbbell press", DBP), aliasRemoved(10, "dumbbell press", DBP), newer, older]);
+    expect(gone.resolveEntity("gym.set", "dumbbell press", "exercise").kind).not.toBe("exact");
+  });
+
   test("learned metric aliases join the metric's aliases and resolve", () => {
     const reg = build([alias(20, "sparring boxing", { metric: "sport.boxing" }, { capture: CAP2 })]);
     expect(reg.metric("sport.boxing")?.aliases).toEqual(["boxing", "boxing", "sparring boxing"]);
