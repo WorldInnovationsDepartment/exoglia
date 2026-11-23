@@ -21,26 +21,32 @@ test("180 of 210 boxing minutes in the current ISO week: 30 remaining, with that
   });
 });
 
-test("README example lines render exactly (metrics are sorted by id, so basketball comes first)", () => {
+test("README example renders exactly (largest goal first)", () => {
   const r = computeStatus({
     events: [ev("2026-11-23", "sport.boxing", 90)],
     metrics: [basket, boxing],
     period: "week",
     today: "2026-11-23",
   });
-  // The README prints boxing before basketball, which is not id order; the task fixes id order.
   expect(renderStatus(r)).toBe(
     [
       "Week 2026-W48 (Nov 23-29)",
-      "sport.basketball    0 /  90 min    90 left",
       "sport.boxing       90 / 210 min   120 left",
+      "sport.basketball    0 /  90 min    90 left",
     ].join("\n"),
   );
 });
 
-test("metrics are sorted by id (so basketball precedes boxing)", () => {
-  const r = computeStatus({ events: [], metrics: [boxing, basket], period: "week", today: "2026-11-23" });
-  expect(r.goals.map((g) => g.metric)).toEqual(["sport.basketball", "sport.boxing"]);
+test("goals are ordered by target, largest first, then by metric id", () => {
+  const r = computeStatus({ events: [], metrics: [basket, boxing], period: "week", today: "2026-11-23" });
+  expect(r.goals.map((g) => g.metric)).toEqual(["sport.boxing", "sport.basketball"]);
+  const tie = computeStatus({
+    events: [],
+    metrics: [metric("sport.zumba", { goal_week: 90 }), basket],
+    period: "week",
+    today: "2026-11-23",
+  });
+  expect(tie.goals.map((g) => g.metric)).toEqual(["sport.basketball", "sport.zumba"]);
 });
 
 test("a reached goal prints done", () => {
@@ -54,8 +60,8 @@ test("a reached goal prints done", () => {
   expect(renderStatus(r)).toBe(
     [
       "Week 2026-W48 (Nov 23-29)",
-      "sport.basketball    30 /  90 min   60 left",
       "sport.boxing       210 / 210 min      done",
+      "sport.basketball    30 /  90 min   60 left",
     ].join("\n"),
   );
 });

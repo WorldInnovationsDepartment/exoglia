@@ -61,7 +61,8 @@ export function computeStatus(input: {
       done: cur >= target,
     });
   }
-  goals.sort((a, b) => (a.metric < b.metric ? -1 : a.metric > b.metric ? 1 : 0));
+  // Largest goal first, then metric id: a stable order that puts the main commitments on top.
+  goals.sort((a, b) => b.target - a.target || (a.metric < b.metric ? -1 : a.metric > b.metric ? 1 : 0));
   return { period, label, start: range.start, end: range.end, goals };
 }
 

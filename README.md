@@ -304,6 +304,8 @@ sport.basketball    0 /  90 min    90 left
 ```
 
 The current value uses the metric's `agg` over the period's events. A reached goal prints `done`.
+Goals are listed largest target first, then by metric id. "Today" is the current local day in the
+clone's default zone (`exo.tz`, else the system zone).
 
 ### `exo check [--staged] [--strict]`
 
