@@ -24,7 +24,7 @@ import {
 import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine } from "../sync.ts";
-import { applyWrite, newIds } from "../write.ts";
+import { applyWrite, assertWritableRepo, newIds, warnIfNotCommitted } from "../write.ts";
 
 const USAGE = `Usage: exo import wetware <export.json> [--dry-run] [--no-sync] [--map "<exercise name>=<metric id>"]...`;
 const MAX_LISTED = 50;
@@ -94,6 +94,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   const today = localDate(ctx.now().toISOString(), await ctx.defaultTz());
 
   const outcome = await withLock(ctx, async (): Promise<ImportOutcome> => {
+    if (!args.dryRun) await assertWritableRepo(ctx); // refuse before reading or writing anything
     const vault = loadVault(ctx.root);
     const planned = planImport({
       data: parsed.value,
@@ -116,6 +117,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       message: plan.message,
       noSync: args.noSync,
     });
+    warnIfNotCommitted(ctx, res.sync);
     return {
       status: "imported",
       report: plan.report,

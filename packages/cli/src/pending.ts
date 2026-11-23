@@ -29,6 +29,12 @@ export interface PendingBatch {
   batch: Batch;
   /** The questions and proposals the user is asked to confirm. */
   decisions: Decision[];
+  /**
+   * The capture id every `exo confirm` attempt of this proposal uses (minted by `exo log`), so an
+   * interrupted confirm can be resumed without logging twice. Absent in files written by older
+   * versions; `exo confirm` then mints one and writes it back before anything else.
+   */
+  capture?: string;
 }
 
 export function pendingDir(gitDir: string): string {
