@@ -24,6 +24,7 @@ sample vault in `fixtures/vault/`, so the commands and the output shown are what
 - [Commands](#commands): `log`, `confirm`, `undo`, `fix`, `query`, `status`, `check`, `hooks install`,
   `metrics`, `entities`, `import wetware`
 - [Locking and sync](#locking-and-sync)
+- [When something goes wrong](#when-something-goes-wrong)
 - [The vault's sync script](#the-vaults-sync-script)
 - [The Wetware export file](#the-wetware-export-file)
 - [Environment](#environment)
@@ -246,8 +247,11 @@ For metrics of value type `set`, the tool assigns:
   `created.proposal` is the ULID of the confirmed proposal; `created.capture` is the capture of the
   `exo confirm` that made it.
 - Merge rule: entity declarations merge by (`metric`, `entity_kind`, folded `name`); the record with
-  the greatest `id` wins. Learned aliases are added to the winner; an `alias-removed` with a greater
-  `id` than the matching `alias` removes it.
+  the greatest `id` wins. Learned aliases are added to the winner: the registry takes the greatest
+  `alias` id and the greatest `alias-removed` id for each alias and target, whatever the order of the
+  records, and the alias is in effect when the `alias` id is the greater. The tool mints the ids of
+  new `alias`, `alias-removed` and `entity` records to sort after the records they must override, so
+  a clone whose clock is behind still gets its answer applied.
 - Conflicts are reported by `exo check` (and on stderr by `metrics` and `entities`), never fatal,
   and never block logging of unrelated names. All are warnings:
 
@@ -386,7 +390,8 @@ take the clone's lock, and finish with commit and sync (see [Locking and sync](#
 their JSON results carry `"sync":{"pushed":bool,"reason":null|"<reason>","detail":"…"}`. Commit
 messages are `metrics: log 2 gym.set, 1 sport.boxing (capture <id>)`,
 `metrics: confirm <proposal>, log … (capture <id>)`, `metrics: undo <capture> (N events)`,
-`metrics: fix <event>` and `metrics: import wetware (16 events, 2 entities, 1 new metric)`. A
+`metrics: fix <event>`, `metrics: import wetware (16 events, 2 entities, 1 new metric)` and, for a
+write that had nothing new to write, `metrics: commit records left uncommitted by an earlier write`. A
 writing command run in a clone without a writer id exits 2 (`exo log` before it reads stdin):
 
 ```sh example writes
@@ -408,7 +413,14 @@ exo: No writer id configured for this clone; refusing to write. Set it once per 
 | `operation-in-progress` | a rebase, merge, cherry-pick or revert is under way |
 | `unmerged-index` | the index has unmerged entries |
 
-Reading commands are unaffected, and work with `--vault` below the top level.
+Reading commands are unaffected, and work with `--vault` below the top level. Every command also
+exits 2 with `not-a-vault` when `<vault>/Metrics` does not exist (an empty `Metrics/` is a valid
+vault):
+`exo: /tmp/nm has no Metrics/ folder, so it is not an exo vault (check the --vault path /tmp/nm). Run exo inside the vault or pass --vault <vault root>; in a new vault, create the folder first (mkdir Metrics)`.
+A new metric note whose path `.gitignore` ignores is refused at `exo confirm` (`note-ignored`:
+`exo: the metric note Metrics/sport.sparring.md is ignored by git (pattern "Metrics/sport.sparring.md" in .gitignore:1), so exo could never commit it. Nothing written. Change that rule, or add the line "!Metrics/sport.sparring.md" after it, then run the command again`),
+and a file-system error during a write is one line with exit 2 and `write-failed`
+(`exo: could not write Metrics/events/2026-11/demo.jsonl (EACCES: permission denied, open '…'). Nothing was committed; fix the cause and run the command again`).
 
 ```sh example writes
 git -C /tmp/exo-demo checkout --detach
@@ -430,9 +442,14 @@ exo: warning: the records are stored in the vault but NOT committed; they will g
 git commit failed (pre-commit hook?): <the hook's output>
 ```
 
-A metric note that the written records reference, that exists on disk and is untracked in git (made
-by hand, or left by an interrupted `confirm`) is committed together with the records; a tracked note
-with uncommitted edits never is.
+Every commit also takes along any untracked or modified file with a valid name under
+`Metrics/events/` and `Metrics/registry/` that an earlier interrupted or rejected write left
+uncommitted (conflict copies are never included), and a write with nothing new to write (a duplicate
+`exo log`, an already applied `exo confirm`, an `exo import` with nothing to import) still commits
+such leftovers. An untracked metric note is committed with the records only when its file name is
+exactly `<metric id>.md` for a metric the records reference and no tracked note already defines that
+metric; a tracked note with uncommitted edits never is. See "When something goes wrong" when a
+commit keeps being rejected.
 
 ### `exo log [--dry-run] [--no-sync]`
 
@@ -635,9 +652,12 @@ nothing was parked.`, then `Confirmation would be needed:`, and the JSON has `"p
 `"expires_at":null` and `"dry_run":true`. Several events asking for the same thing are one question;
 two events that ask for conflicting things (the same name mapped two ways) are an error.
 
-Sending the same message again with the same `dedupe` returns the live proposal when the batch and
-the questions are identical. Sending it corrected replaces the parked proposal: the old one is
-deleted and a new id is returned.
+Sending the same message again returns the live proposal when the batch and the questions are
+identical (same `dedupe`, or identical content when there is none). Sending it corrected replaces the
+parked proposal: the old one is deleted and a new id is returned. When `exo log` then logs a batch
+for which a proposal is parked (the user answered the question another way, for example by declaring
+the entity), it uses that proposal's capture id and removes the proposal, so a later
+`exo confirm <id>` reports an unknown proposal.
 
 The answer "no, it is new" to a did-you-mean question is `"create": true` on that event. The
 look-alike `pull-up` is not offered; the new exercise is proposed:
@@ -713,6 +733,18 @@ Nothing logged: the batch has 5 problems.
 - event 3: give either "metric" or "name", not both
 ```
 
+Other batch errors worth knowing: a name proposed for creation that only looks like an existing one
+(`look-alike-name`: a Cyrillic letter in place of a Latin one, a hyphen instead of a space, trailing
+punctuation), for example `"pull up"` with `"create": true` next to `pull-up`:
+
+```
+- event 1: cannot propose a new exercise "pull up" under gym.set: "pull up" looks like the existing exercise "pull-up" but is not the same name; if it is the same thing, send "same_as": "pull-up"; if not, use a visibly different name
+```
+
+and a `same_as` that contradicts what the name already means (`same-as-mismatch`); the message says
+which capture taught the current meaning and that undoing it (`exo undo <that capture>`) changes
+the answer.
+
 With `--json` the object goes to stdout:
 `{"status":"error","errors":[{"event":2,"field":"attrs.reps","code":"out-of-range","message":"…"}]}`
 (`event` and `field` are `null` for a problem of the batch itself, such as `invalid-json`).
@@ -782,8 +814,7 @@ Output: the summary of `exo log`, then one line per thing created or learned (`C
 `Created <kind> "<name>" under <metric>`, `Learned: "<alias>" = "<name>" (<metric> <kind>)` or
 `Learned: "<alias>" = <metric>`), then `Undo:` and the sync line. With `--json`:
 `{"status":"logged","proposal":"<id>","capture":"<id>","events":[…],"skipped_duplicates":0,"applied":["Created metric …"],"summary":"…","sync":{…}}`.
-When every event has been logged by other means in the meantime the result is
-`{"status":"duplicate","message":"…"}` and the parked proposal is removed.
+With `--json` and everything already logged the result is `{"status":"duplicate","message":"…"}`.
 
 ```sh example writes
 exo --vault /tmp/exo-demo confirm 01KAN0A0000000000000000000 2>&1 # exit 1
@@ -793,6 +824,9 @@ exo --vault /tmp/exo-demo confirm 01KAN0A0000000000000000000 2>&1 # exit 1
 exo: no pending proposal 01KAN0A0000000000000000000 in this clone (it was never made here, was already confirmed, or expired); nothing written. Resend the batch with exo log
 ```
 
+When the batch's events are already in the log (for instance after `exo log` logged it), `exo confirm`
+commits whatever is left uncommitted, removes the proposal and reports `Already logged…` with exit 0.
+
 Errors (exit 1, nothing written): an id that is not a ULID (`bad-proposal-id`); an id that is
 unknown in this clone, already confirmed or expired (`unknown-proposal`, `expired-proposal`; an
 expired proposal is deleted); a **stale** proposal (`stale-proposal`), meaning the registry changed
@@ -800,7 +834,7 @@ since it was made (the entity now exists, the note exists, an alias now means so
 it is rejected with the reasons listed and kept until it expires, so resend the batch with
 `exo log`. Proposals live in the clone that made them; another clone cannot confirm them.
 
-### `exo undo <capture-id|last> [--text "<user message>"] [--no-sync]`
+### `exo undo <capture-id|last> [--text "<user message>" [--dedupe <key>]] [--no-sync]`
 
 Takes a capture back. Appends, in one locked section and one commit:
 
@@ -815,11 +849,35 @@ entities and metric notes a confirmation created, and the capture's `dedupe` key
 `alias-removed` only takes effect when its id is greater than the alias record's, so its ids are
 minted from the millisecond after the aliases it removes, even when the clock has not moved.
 
+`--dedupe <key>` (it requires `--text`) makes a redelivered request harmless: the key is stored as the
+`dedupe_key` of the capture written for the request, and if a capture with that key was already
+written by this command, nothing is written and the result is `Already done: this request was
+applied earlier (capture <id>).`, exit 0 (`{"status":"duplicate","capture":"<id>","message":"…"}` with
+`--json`). A key that belongs to a logged batch, to one of its events, or to the other command is a
+usage error. Without `--dedupe` nothing changes.
+
 Text: `Removed N events of capture <id>`, the removed events grouped like a log summary,
 `Forgot alias "<alias>" = "<name>" (<metric> <kind>)` per alias, then the sync line. With `--json`:
 
 ```json
 {"status":"undone","capture":"<id>","deleted":["<event id>"],"aliases_removed":[{"alias":"…","metric":"…","entity_kind":"…","name":"…"}],"events":[{"id":"…","metric":"…","date":"…","ts":"…","attrs":{}}],"sync":{…}}
+```
+
+```sh example writes
+exo --vault /tmp/exo-demo log --json <<'EOF'
+{"text": "boxing 30 min", "events": [{"name": "boxing", "value": 30, "unit": "min"}]}
+EOF
+exo --vault /tmp/exo-demo undo <capture-id> --text "undo" --dedupe tg:42:3003
+exo --vault /tmp/exo-demo undo <capture-id> --text "undo" --dedupe tg:42:3003
+```
+
+```text normalized
+{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","value":30,"attrs":{}}],"skipped_duplicates":0,"summary":"Logged 1 event · capture <id>\nsport.boxing · 2026-11-23\n  30 min\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
+Removed 1 event of capture <id>
+sport.boxing · 2026-11-23
+  30 min
+Stored locally; push pending (no-sync).
+Already done: this request was applied earlier (capture <id>).
 ```
 
 ```sh example writes
@@ -847,7 +905,7 @@ Errors (exit 1): no argument; an argument that is neither a ULID nor `last`; a U
 capture in the log (the message says so, and points to `exo fix` when it is an event id); a capture
 whose events are all gone (`already undone`); `last` when this writer has nothing to undo.
 
-### `exo fix <event-id> key=value… [--text "<user message>"] [--no-sync]`
+### `exo fix <event-id> key=value… [--text "<user message>" [--dedupe <key>]] [--no-sync]`
 
 Corrects one event by appending one `supersede` record that carries the full corrected event (the
 live version of the event with the changes applied; same `id`, `recorded_at`, `src`, `capture` and
@@ -977,7 +1035,9 @@ the caller. `--timeout <seconds>` (default `EXO_QUERY_TIMEOUT`, else 10) stops i
 (default 10,000,000) stops it with `exo: query output exceeded <n> bytes and was stopped`. Both exit 1,
 print nothing of a partial result, and with `--json` give the codes `query-timeout` and
 `query-output-limit`. The engine has a 128 MiB heap limit, so one enormous value fails with
-`out of memory`.
+`out of memory`. The worker also runs a small `sh` watchdog that stops it about two seconds after the
+time limit, or within a second or two of its supervising parent disappearing, so a query whose parent
+was killed does not keep running.
 
 ```sh example
 exo --vault fixtures/vault query "delete from events" 2>&1 # exit 1
@@ -1128,7 +1188,8 @@ hook`). A pre-commit hook that exo did not write is left alone (exit 1, code `fo
 `--force`, which first renames it to `pre-commit.before-exo` (`.2`, `.3`, … when that name is taken).
 Output: `Installed pre-commit hook: <path>` or `Updated …`, and `Saved the previous hook as <path>`.
 With `--json`: `{"status":"installed","path":"…","replaced":"none"|"exo"|"foreign","backup":"…"}`
-(`backup` only after `--force` replaced a foreign hook). A missing or unknown subcommand exits 1.
+(`backup` only after `--force` replaced a foreign hook). A vault that is not the top level of its repository is refused (exit 2, `vault-not-toplevel`): the
+hook looks for staged files relative to the top level. A missing or unknown subcommand exits 1.
 
 ```sh example writes
 exo --vault /tmp/exo-demo hooks install
@@ -1344,6 +1405,48 @@ The outcome is one line, `Synced.`, `Nothing to commit.` or `Stored locally; pus
 | `integrate-failed` | the rebase or merge failed for another reason, or `git merge-tree` is unavailable; aborted, the commit stays local |
 | `nothing-to-commit` | the files had no changes (printed as `Nothing to commit.`) |
 
+## When something goes wrong
+
+Only what the tool cannot recover by itself. Nothing below loses data.
+
+**`Stored locally; push pending (commit-rejected)`.** The records are in the file but not committed.
+Read the warning on stderr, which carries git's and the hook's own words. The usual cause is that the
+pre-commit hook found a bad line among the uncommitted lines of a log file, for example a half-written
+line after a crash. Such a line was never committed, so removing it by hand does not break the
+append-only rule: delete exactly the lines `exo check` reports in the UNCOMMITTED part of the file
+(compare with `git diff`), run `exo check`, and the next exo write commits everything. Never edit or
+remove a line that is already committed. When the message is `index.lock`, another git process holds
+the index; wait for it, or remove `.git/index.lock` if no git is running.
+
+**`older-problems` warnings** (from `check --staged`) are problems in the committed part of a file.
+They do not block commits and `exo check` lists them. They cannot be edited away; a wrong event is
+superseded or deleted with `exo fix` and `exo undo`.
+
+**`Stored locally; push pending (<reason>)`.** The commit is safe on this clone; the next exo write or
+the scheduled sync retries.
+
+| reason | what clears it |
+|---|---|
+| `offline` | restore the network (or the remote); nothing else |
+| `push-rejected` | the remote refused the push or kept moving; run `git pull --rebase` and `git push` by hand, or wait for the next sync. A remote hook's message is in the detail |
+| `conflict` | the same lines changed on two clones, which the per-writer files should prevent: look for a hand-edited file. Resolve with `git pull --rebase`, fix the conflicted files, `git rebase --continue`, push |
+| `dirty-overlap` | uncommitted local edits overlap the incoming change: commit or stash those files, then pull |
+
+**A refused write** exits 2 and writes nothing:
+
+| code | do |
+|---|---|
+| `detached-head` | `git switch <branch>` |
+| `operation-in-progress` | finish or abort the rebase, merge, cherry-pick or revert (the message gives the command) |
+| `unmerged-index` | resolve the files and `git add` them, or `git restore --staged` them |
+| `vault-not-toplevel` | run exo from the repository's top level, or pass `--vault <top level>` |
+| `not-a-vault` | the path has no `Metrics/` folder: check `--vault`, or `mkdir Metrics` for a new vault |
+
+**A lock timeout** (exit 2, `lock-timeout`, "held by pid … since …") means another exo or `sync.sh` is
+working; run the command again. A lock is broken automatically only when it is at least
+`EXO_LOCK_STALE_SECONDS` (600) old and its owner process is gone; do not delete `exo.lock.d` by hand
+while that process is alive.
+
 ## The vault's sync script
 
 `test/sync-sh/sync.sh` is the tested copy of the vault's `sync.sh`: the vault's copy is this file.
@@ -1353,7 +1456,12 @@ progress, an unmerged index or a detached HEAD, stages everything (`git add -A`)
 artefacts (conflict copies such as `mac 2.md`, `.<name>.icloud` placeholders, deletions of evicted
 files) back out of the index and reports each, commits the rest with the message `update`, pulls with
 an explicit `git pull --rebase --no-autostash`, aborts the rebase and reports on a conflict, pushes,
-and after a rejected push pulls again and retries once. Its output (all of it, git's included) is
+and after a rejected push pulls again and retries once. A lock owned by another user's live process
+counts as held (`kill -0` fails for it, so `ps` is asked too). Network waits are bounded: ssh gets
+fail-fast options (`BatchMode`, `ConnectTimeout`, `ServerAlive*`) unless the user configured an ssh
+command, and pull and push give up when an http(s) transfer stays below 1000 B/s for 30 s
+(`http.lowSpeedLimit`, `http.lowSpeedTime`), so a stalled connection cannot hold the shared lock
+forever. Its output (all of it, git's included) is
 buffered and printed once at the end, so a log redirected into the work tree cannot dirty it; point
 the cron entry's output outside the repository.
 
@@ -1373,7 +1481,7 @@ bun run test:sync                                           # the copy in this r
 bash test/sync-sh/test-sync.sh ~/knowledge_base/sync.sh    # any other copy
 ```
 
-It takes about a minute (219 checks at the time of writing) and keeps its scratch clones under
+It takes about a minute (245 checks at the time of writing) and keeps its scratch clones under
 `test/sync-sh/runs/` (git-ignored). When the two copies differ, the one under `test/sync-sh/` is the
 reference.
 
