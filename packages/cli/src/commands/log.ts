@@ -15,16 +15,21 @@ import { findByDedupe, PENDING_TTL_MS, PENDING_VERSION, removePending, writePend
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderDecision, renderDuplicate, renderErrors, renderLoggedSummary, renderPendingMessage } from "../summary.ts";
-import { applyWrite, newIds } from "../write.ts";
+import { applyWrite, assertWritableRepo, newIds, warnIfNotCommitted } from "../write.ts";
 
 const USAGE = `Usage: exo log [--dry-run] [--no-sync] < batch.json
 
 Reads one JSON batch on stdin: {"text": "...", "dedupe"?: "...", "tz"?: "...", "events": [...]}.
 See the README section "exo log" for the batch format and outcomes.`;
 
-/** Reads all of stdin as UTF-8. */
-async function readStdin(): Promise<string> {
-  return await Bun.stdin.text();
+/** Reads all of stdin and decodes it as strict UTF-8; null when the bytes are not valid UTF-8. */
+async function readStdin(): Promise<string | null> {
+  const bytes = await Bun.stdin.bytes();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -99,6 +104,7 @@ function park(ctx: Context, writer: string, batch: Batch, plan: BatchPlan, now: 
     dedupe: batch.dedupe ?? null,
     batch,
     decisions: plan.decisions,
+    capture: newId(),
   };
   writePending(ctx.gitDir, p);
   return p;
@@ -113,7 +119,13 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   // The writer id comes first: a clone without one is refused before anything else (exit 2).
   const writer = await ctx.writerId();
 
-  const parsed = parseBatchJson(await readStdin());
+  const input = await readStdin();
+  if (input === null) {
+    return reportErrors(ctx, [
+      { event: null, field: null, code: "invalid-utf8", message: "standard input is not valid UTF-8; send the batch as UTF-8 text. Nothing written." },
+    ]);
+  }
+  const parsed = parseBatchJson(input);
   if (!parsed.ok) {
     // Still plan the well-formed events (read-only, under the lock) so EVERY problem is listed.
     const partial = parsed.partial;
@@ -135,6 +147,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     | { kind: "logged"; plan: BatchPlan; sync: SyncResult };
 
   const out: Out = await withLock(ctx, async (): Promise<Out> => {
+    if (!args.dryRun) await assertWritableRepo(ctx); // refuse before reading or writing anything
     const vault = loadVault(ctx.root);
     const now = ctx.now();
     const newId = newIds(ctx);
@@ -198,6 +211,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   }
 
   // Logged.
+  warnIfNotCommitted(ctx, out.sync);
   const capture = plan.capture?.id ?? "";
   const summary = renderLoggedSummary({
     capture,

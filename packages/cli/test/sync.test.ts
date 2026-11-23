@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendBatch } from "../src/append.ts";
 import { createContext } from "../src/context.ts";
@@ -369,6 +369,49 @@ exit 0
     expect(gitOut(fx.a, ["rev-parse", "HEAD"])).toBe(head);
     expect(read(join(fx.a, EV))).toBe('{"kept":true}\n');
     expect(renderSyncLine(r)).toBe("Stored locally; push pending (commit-rejected).");
+  });
+
+  test("a rejected commit leaves nothing of exo's staged: tracked file back to HEAD's entry, new file out of the index, user's staged file and work tree untouched", async () => {
+    const fx = makeFixture();
+    const tracked = "Metrics/events/2026-11/.gitkeep";
+    const hook = join(fx.aGitDir, "hooks", "pre-commit");
+    write(hook, "#!/bin/sh\necho 'pre-commit: no' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    write(join(fx.a, "notes/b.md"), "user staged this\n");
+    git(fx.a, ["add", "notes/b.md"]);
+    const indexBefore = gitOut(fx.a, ["ls-files", "-s"]);
+    const ctx = { root: fx.a, gitDir: fx.aGitDir };
+    const r = await withLock(ctx, async () => {
+      appendBatch(join(fx.a, EV), '{"new":true}\n');
+      appendBatch(join(fx.a, tracked), '{"tracked":true}\n');
+      return commitAndSync(ctx, { paths: [EV, tracked], message: "metrics: test" });
+    });
+    expect(r.reason).toBe("commit-rejected");
+    expect(r.detail).toContain("pre-commit: no");
+    expect(gitOut(fx.a, ["diff", "--cached", "--name-only"])).toBe("notes/b.md");
+    expect(gitOut(fx.a, ["ls-files", "-s"])).toBe(indexBefore);
+    expect(read(join(fx.a, EV))).toBe('{"new":true}\n');
+    expect(read(join(fx.a, tracked))).toBe('{"tracked":true}\n');
+    expect(read(join(fx.a, "notes/b.md"))).toBe("user staged this\n");
+  });
+
+  test("a foreign index.lock held briefly is waited for; one held for good ends in commit-rejected with nothing staged", async () => {
+    const fx = makeFixture();
+    const lock = join(fx.aGitDir, "index.lock");
+    write(lock, "");
+    setTimeout(() => rmSync(lock, { force: true }), 1500);
+    const ok = await exoWrite(fx, { noSync: true });
+    expect(ok.committed).toBe(true);
+    expect(ok.reason).toBe("no-sync");
+
+    write(lock, "");
+    const head = gitOut(fx.a, ["rev-parse", "HEAD"]);
+    const r = await exoWrite(fx, { noSync: true, env: { ...process.env, EXO_INDEX_LOCK_TIMEOUT: "1" } });
+    rmSync(lock, { force: true });
+    expect(r.reason).toBe("commit-rejected");
+    expect(r.detail).toContain("index.lock");
+    expect(gitOut(fx.a, ["rev-parse", "HEAD"])).toBe(head);
+    expect(gitOut(fx.a, ["diff", "--cached", "--name-only"])).toBe("");
   });
 
   test("nothing to commit", async () => {

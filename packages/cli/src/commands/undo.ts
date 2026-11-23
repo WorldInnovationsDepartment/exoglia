@@ -23,7 +23,7 @@ import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderEventGroups } from "../summary.ts";
-import { applyWrite } from "../write.ts";
+import { applyWrite, assertWritableRepo, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
 const USAGE = `Usage: exo undo <capture-id|last> [--text "<user message>"] [--no-sync]`;
@@ -80,6 +80,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   const out = await withLock(
     ctx,
     async (): Promise<{ capture: string; events: EventRecord[]; aliases: AliasOut[]; metricOf: (m: string) => ReturnType<ReturnType<typeof loadVault>["registry"]["metric"]>; sync: SyncResult }> => {
+      await assertWritableRepo(ctx); // refuse before reading or writing anything
       const vault = loadVault(ctx.root);
       const log = vault.log;
 
@@ -147,6 +148,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     },
   );
 
+  warnIfNotCommitted(ctx, out.sync);
   const n = out.events.length;
   if (ctx.json) {
     ctx.printJson({

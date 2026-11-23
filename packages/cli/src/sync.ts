@@ -10,6 +10,13 @@
 //   On a rebase/merge conflict: abort, keep the commit local, report. Never --autostash,
 //   stash, reset --hard, clean or force push.
 //
+// Index hygiene: while another process holds `.git/index.lock`, git add / git commit are
+// retried with backoff for about 10 s (EXO_INDEX_LOCK_TIMEOUT seconds). When the commit fails
+// for good (pre-commit hook, lock never released), the index entries of exactly exo's paths are
+// reset to HEAD's (`git reset -q -- <paths>`; new files leave the index again), so nothing of
+// exo's is left staged; the user's other staged work and every work-tree file are untouched.
+// The result is `commit-rejected` with git's / the hook's full output in `detail`.
+//
 // Merge with staged changes: `git merge` refuses any non-fast-forward merge while the index
 // differs from HEAD, even for unrelated paths. In that case (and only then) the merge is done
 // with plumbing that never touches the user's index or work-tree entries: `git merge-tree
@@ -30,7 +37,7 @@ export type SyncReason =
   | "conflict" // rebase/merge conflicted; aborted, commit kept local
   | "dirty-overlap" // local uncommitted edits overlap incoming changes; merge not started
   | "push-rejected" // push rejected (remote kept moving after 3 retries, or a remote hook refused)
-  | "commit-rejected" // git add/commit failed (e.g. pre-commit hook); files stay on disk
+  | "commit-rejected" // git add/commit failed (pre-commit hook, index locked); files stay on disk, nothing left staged
   | "nothing-to-commit" // the paths had no changes
   | "operation-in-progress" // a rebase/merge/cherry-pick was already in progress; nothing committed
   | "integrate-failed"; // rebase/merge failed for another reason; aborted, commit kept local
@@ -91,6 +98,61 @@ function gitMessage(r: GitResult): string {
   return firstLine(r.stderr) || firstLine(r.stdout) || `exit ${r.code}`;
 }
 
+/** git's whole output (stderr, then stdout), for `commit-rejected`: the hook's own words. */
+function fullMessage(r: GitResult): string {
+  if (r.timedOut) return "timed out";
+  const s = [r.stderr.trim(), r.stdout.trim()].filter(Boolean).join("\n");
+  const text = s || `exit ${r.code}`;
+  return text.length > 4000 ? `${text.slice(0, 4000)}…` : text;
+}
+
+const DEFAULT_INDEX_LOCK_WAIT_S = 10;
+
+/**
+ * How long a git add/commit waits for another process's `index.lock` (ms): about 10 s, or
+ * EXO_INDEX_LOCK_TIMEOUT seconds (meant for tests).
+ */
+export function indexLockWaitMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.EXO_INDEX_LOCK_TIMEOUT;
+  if (raw !== undefined && /^\d+(\.\d+)?$/.test(raw.trim())) return Math.round(Number(raw.trim()) * 1000);
+  return DEFAULT_INDEX_LOCK_WAIT_S * 1000;
+}
+
+/** git refused because another process holds the index lock. */
+export function isIndexLocked(r: GitResult): boolean {
+  return r.code !== 0 && /index\.lock'?:? File exists|Unable to create '[^']*index\.lock'/i.test(r.stderr);
+}
+
+/** Runs `op`, and while it fails on a foreign index.lock, waits with backoff and retries. */
+async function retryOnIndexLock(op: () => Promise<GitResult>, waitMs: number): Promise<GitResult> {
+  const end = Date.now() + waitMs;
+  let delay = 100;
+  for (;;) {
+    const r = await op();
+    if (!isIndexLocked(r)) return r;
+    const left = end - Date.now();
+    if (left <= 0) return r;
+    await Bun.sleep(Math.min(delay, left));
+    delay = Math.min(delay * 2, 1000);
+  }
+}
+
+/**
+ * Unstages exactly `paths` after a failed commit: each index entry goes back to HEAD's (a path
+ * HEAD does not have is removed from the index). Nothing else in the index and no file in the
+ * work tree is touched. Returns "" on success, else a sentence for the detail.
+ */
+async function restoreIndex(
+  g: (args: string[], o?: Parameters<typeof runGit>[2]) => Promise<GitResult>,
+  paths: string[],
+  waitMs: number,
+): Promise<string> {
+  const staged = await g(["diff", "--cached", "--quiet", "--", ...paths], { env: LITERAL });
+  if (staged.code === 0) return ""; // nothing of exo's is staged
+  const r = await retryOnIndexLock(() => g(["reset", "-q", "--", ...paths], { env: LITERAL }), waitMs);
+  return r.code === 0 ? "" : `\n(could not unstage exo's files: ${gitMessage(r)}; run git restore --staged -- ${paths.join(" ")})`;
+}
+
 const OPS = ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
 function opInProgress(gitDir: string): string | undefined {
@@ -146,13 +208,21 @@ export async function commitAndSync(ctx: SyncContext, opts: CommitAndSyncOptions
   }
 
   // ---- 1. add, 2. commit --only
-  const add = await g(["add", "--", ...opts.paths], { env: LITERAL });
-  if (add.code !== 0) return done("commit-rejected", `git add failed: ${gitMessage(add)}`);
+  // git commit --only leaves the real index alone when it fails; the git add before it does not,
+  // so a failed commit unstages exo's paths again (restoreIndex).
+  const lockWait = indexLockWaitMs(env);
+  const add = await retryOnIndexLock(() => g(["add", "--", ...opts.paths], { env: LITERAL }), lockWait);
+  if (add.code !== 0) {
+    const restored = await restoreIndex(g, opts.paths, lockWait);
+    return done("commit-rejected", `git add failed: ${fullMessage(add)}${restored}`);
+  }
   const staged = await g(["diff", "--cached", "--quiet", "--", ...opts.paths], { env: LITERAL });
   if (staged.code === 0) return done("nothing-to-commit", "no changes in the given paths");
-  const commit = await g(["commit", "--only", "-m", opts.message, "--", ...opts.paths], { env: LITERAL });
+  const commit = await retryOnIndexLock(() => g(["commit", "--only", "-m", opts.message, "--", ...opts.paths], { env: LITERAL }), lockWait);
   if (commit.code !== 0) {
-    return done("commit-rejected", `git commit failed (pre-commit hook?): ${gitMessage(commit)}`);
+    const restored = await restoreIndex(g, opts.paths, lockWait);
+    const why = isIndexLocked(commit) ? "the index stayed locked by another git process" : "pre-commit hook?";
+    return done("commit-rejected", `git commit failed (${why}): ${fullMessage(commit)}${restored}`);
   }
   result.committed = true;
   result.commit = await rev("HEAD");

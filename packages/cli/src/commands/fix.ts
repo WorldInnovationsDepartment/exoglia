@@ -14,7 +14,7 @@ import { UsageError } from "../errors.ts";
 import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
-import { applyWrite } from "../write.ts";
+import { applyWrite, assertWritableRepo, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
 const USAGE = `Usage: exo fix <event-id> key=value… [--text "<user message>"] [--no-sync]
@@ -149,6 +149,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   const writer = await ctx.writerId();
 
   const out = await withLock(ctx, async (): Promise<Out> => {
+    await assertWritableRepo(ctx); // refuse before reading or writing anything
     const vault = loadVault(ctx.root);
     const log = vault.log;
     const cur = log.eventById.get(id);
@@ -225,6 +226,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     else ctx.warn([`exo fix: the corrected event is invalid (${out.errors.length} ${out.errors.length === 1 ? "problem" : "problems"}). Nothing written.`, ...out.errors.map((e) => `- ${e.message}`)].join("\n"));
     return 1;
   }
+  warnIfNotCommitted(ctx, out.sync);
   if (ctx.json) {
     ctx.printJson({ status: "fixed", event: eventJson(out.event, out.event.id), changes: out.changes, sync: syncJson(out.sync) });
     return 0;

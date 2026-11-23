@@ -520,3 +520,27 @@ describe("exo log with a real remote", () => {
     expect(gitOut(fx.a, ["log", "-1", "--format=%s"])).toBe(`metrics: log 2 gym.set, 1 sport.boxing (capture ${cap})`);
   });
 });
+
+describe("exo log: standard input must be valid UTF-8", () => {
+  test("bytes \\xff\\xfe: error outcome (exit 1) saying so, nothing written", async () => {
+    const v = makeVault();
+    const before = snapshot(v);
+    const run = async (args: string[]) => {
+      const p = Bun.spawn(["bun", MAIN_TS, "--vault", v.root, ...args, "log"], {
+        env: { ...process.env, EXO_NOW: "2026-11-23T10:00:00.000Z", EXO_NO_SYNC: "1" },
+        stdin: new Uint8Array([0x7b, 0x22, 0x74, 0x65, 0x78, 0x74, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d]), // {"text":"\xff\xfe"}
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      return { stdout, stderr, code };
+    };
+    const r = await run([]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("standard input is not valid UTF-8");
+    const j = await run(["--json"]);
+    expect(j.code).toBe(1);
+    expect(JSON.parse(j.stdout)).toMatchObject({ status: "error", errors: [{ code: "invalid-utf8" }] });
+    expect(snapshot(v)).toEqual(before);
+  });
+});
