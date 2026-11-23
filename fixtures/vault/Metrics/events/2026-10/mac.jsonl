@@ -1,6 +1,6 @@
-{"kind":"capture","id":"01M5Z6JTE0FE5248HVCS864H88","recorded_at":"2026-10-27T17:30:00.000Z","src":"mac","text":"boxing 60 min"}
-{"kind":"event","id":"01M5Z6JTE0FE5248HVCS864H89","ts":"2026-10-27T17:00:00.000Z","recorded_at":"2026-10-27T17:30:00.000Z","tz":"Europe/Kyiv","date":"2026-10-27","metric":"sport.boxing","value":60,"attrs":{},"src":"mac","capture":"01M5Z6JTE0FE5248HVCS864H88"}
-{"kind":"capture","id":"01M64GH1W0RC5M20YJDH6WV3JW","recorded_at":"2026-10-29T19:00:00.000Z","src":"mac","text":"basketball 1.5 h"}
-{"kind":"event","id":"01M64GH1W0RC5M20YJDH6WV3JX","ts":"2026-10-29T19:00:00.000Z","recorded_at":"2026-10-29T19:00:00.000Z","tz":"Europe/Kyiv","date":"2026-10-29","metric":"sport.basketball","value":90,"attrs":{},"src":"mac","capture":"01M64GH1W0RC5M20YJDH6WV3JW"}
-{"kind":"capture","id":"01M65T9QA0CMGB609CFBMBQM0W","recorded_at":"2026-10-30T07:10:00.000Z","src":"mac","text":"weight 83.1"}
-{"kind":"event","id":"01M65T9QA0CMGB609CFBMBQM0X","ts":"2026-10-30T07:10:00.000Z","recorded_at":"2026-10-30T07:10:00.000Z","tz":"Europe/Kyiv","date":"2026-10-30","metric":"body.weight","value":83.1,"attrs":{},"src":"mac","capture":"01M65T9QA0CMGB609CFBMBQM0W"}
+{"kind":"capture","id":"01M5Z6JTE0TR6Q0PCSCVZGENM5","recorded_at":"2026-10-27T17:30:00.000Z","src":"mac","text":"boxing 60 min"}
+{"kind":"event","id":"01M5Z6JTE0TR6Q0PCSCVZGENM6","ts":"2026-10-27T17:00:00.000Z","recorded_at":"2026-10-27T17:30:00.000Z","tz":"Europe/Kyiv","date":"2026-10-27","metric":"sport.boxing","value":60,"attrs":{},"src":"mac","capture":"01M5Z6JTE0TR6Q0PCSCVZGENM5"}
+{"kind":"capture","id":"01M64GH1W0MSP3HMWMCA1YBASS","recorded_at":"2026-10-29T19:00:00.000Z","src":"mac","text":"basketball 1.5 h"}
+{"kind":"event","id":"01M64GH1W0MSP3HMWMCA1YBAST","ts":"2026-10-29T19:00:00.000Z","recorded_at":"2026-10-29T19:00:00.000Z","tz":"Europe/Kyiv","date":"2026-10-29","metric":"sport.basketball","value":90,"attrs":{},"src":"mac","capture":"01M64GH1W0MSP3HMWMCA1YBASS"}
+{"kind":"capture","id":"01M65T9QA0N6195B7YQC6CCZR5","recorded_at":"2026-10-30T07:10:00.000Z","src":"mac","text":"weight 83.1"}
+{"kind":"event","id":"01M65T9QA0N6195B7YQC6CCZR6","ts":"2026-10-30T07:10:00.000Z","recorded_at":"2026-10-30T07:10:00.000Z","tz":"Europe/Kyiv","date":"2026-10-30","metric":"body.weight","value":83.1,"attrs":{},"src":"mac","capture":"01M65T9QA0N6195B7YQC6CCZR5"}
