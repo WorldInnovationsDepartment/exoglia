@@ -255,6 +255,140 @@ export function checkFileContent(path: string, content: string | Uint8Array, dec
 }
 
 // ---------------------------------------------------------------------------------------------
+// CRLF
+
+/** An error for every line of `text` that ends in a carriage return; `firstLine` numbers the first line. */
+export function crlfFindings(file: string, content: string | Uint8Array, firstLine = 1): Finding[] {
+  const text = typeof content === "string" ? content : new TextDecoder().decode(content);
+  const out: Finding[] = [];
+  const lines = text.split("\n");
+  // The segment after the last newline is not a line that ended.
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (lines[i]!.endsWith("\r")) {
+      out.push(finding("error", "crlf-line-ending", file, firstLine + i, "line ends with a carriage return (CRLF); write LF line endings only"));
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Staged change (what a commit adds to one file)
+
+const NL = 0x0a;
+
+function startsWith(a: Uint8Array, prefix: Uint8Array): boolean {
+  if (prefix.length > a.length) return false;
+  for (let i = 0; i < prefix.length; i++) if (a[i] !== prefix[i]) return false;
+  return true;
+}
+
+function countNewlines(b: Uint8Array, end = b.length): number {
+  let n = 0;
+  for (let i = 0; i < end; i++) if (b[i] === NL) n++;
+  return n;
+}
+
+/** Number of lines of a log file's bytes (a final line without newline counts). */
+function lineCount(b: Uint8Array): number {
+  return countNewlines(b) + (b.length > 0 && b[b.length - 1] !== NL ? 1 : 0);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && startsWith(a, b);
+}
+
+/** Findings of one file's full content, with the missing-final-newline problem optionally left out. */
+function wholeFileFindings(path: string, c: Extract<PathClass, { kind: "events" | "registry" }>, bytes: Uint8Array, declared: ReadonlySet<string>): Finding[] {
+  return [...checkFileContent(path, bytes, declared), ...crlfFindings(path, bytes)];
+}
+
+/**
+ * What one staged path adds. `head` is the bytes in HEAD (undefined: the path is new in this
+ * commit), `staged` the bytes in the index (undefined: the path is deleted by this commit).
+ *
+ * - deleted: error `file-deleted` for a valid event/registry file name; deleting an invalid path
+ *   (conflict copy, placeholder, stray file) is allowed
+ * - new: every line is checked
+ * - HEAD is a prefix of the index (or equal): only the appended lines are checked, with their
+ *   real line numbers; one warning counts the problems that sit in the committed part
+ * - otherwise: error `not-append-only` naming the first line that differs
+ * Nothing is reported for `.gitkeep` and paths outside Metrics/events and Metrics/registry.
+ */
+export function checkStagedChange(
+  path: string,
+  head: Uint8Array | undefined,
+  staged: Uint8Array | undefined,
+  declared: ReadonlySet<string>,
+): Finding[] {
+  const c = classifyPath(path);
+  if (c.kind === "keep" || c.kind === "outside") return [];
+  if (staged === undefined) {
+    if (c.kind === "unexpected") return [];
+    return [
+      finding(
+        "error",
+        "file-deleted",
+        path,
+        undefined,
+        "committed log files are never deleted; the log only grows. Restore the file (git restore --staged --worktree) and correct entries with `exo fix` and `exo undo`",
+      ),
+    ];
+  }
+  if (c.kind === "unexpected") return [c.finding];
+  if (head === undefined) return wholeFileFindings(path, c, staged, declared);
+
+  // Unchanged bytes (for example only the file mode is staged): the commit adds nothing.
+  if (sameBytes(head, staged)) return [];
+
+  // The tool repairs a missing final newline before appending: HEAD bytes, "\n", new lines.
+  const tornHead = head.length > 0 && head[head.length - 1] !== NL;
+  const appendFrom = tornHead ? head.length + 1 : head.length;
+  const isAppend = startsWith(staged, head) && (!tornHead || staged[head.length] === NL);
+  if (!isAppend) {
+    let i = 0;
+    while (i < head.length && i < staged.length && head[i] === staged[i]) i++;
+    const line = countNewlines(head, i) + 1;
+    return [
+      finding(
+        "error",
+        "not-append-only",
+        path,
+        line,
+        `committed line ${line} was changed or removed; committed lines are never edited or removed, the log only grows. Undo this change, and correct entries with \`exo fix\` and \`exo undo\``,
+      ),
+    ];
+  }
+
+  const out: Finding[] = [];
+  const offset = lineCount(head); // appended text starts at line offset + 1
+  const appended = staged.subarray(appendFrom);
+  const parsed = c.kind === "events" ? parseEventFile(appended, path) : parseRegistryFile(appended, path);
+  for (const p of parsed.problems) {
+    const f = fromProblem(p);
+    if (f.line !== undefined) f.line += offset;
+    out.push(f);
+  }
+  const located = (parsed.records as Located<AnyRecord>[]).map((r) => ({ ...r, line: r.line + offset }));
+  out.push(...checkRecords(path, c.writer, located, declared));
+  out.push(...crlfFindings(path, appended, offset + 1));
+
+  // Problems that were already committed are not errors here; full mode shows them.
+  const old = wholeFileFindings(path, c, head, declared).filter((f) => f.severity === "error" && f.code !== "missing-final-newline");
+  if (old.length > 0) {
+    out.push(
+      finding(
+        "warning",
+        "older-problems",
+        path,
+        undefined,
+        `${old.length} older problem${old.length === 1 ? "" : "s"} in the already committed part of this file; run \`exo check\` to see them`,
+      ),
+    );
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Whole log
 
 /**

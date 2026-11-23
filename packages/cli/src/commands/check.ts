@@ -4,7 +4,8 @@
 
 import {
   buildReport,
-  checkFileContent,
+  checkStagedChange,
+  crlfFindings,
   checkNotes,
   checkVault,
   classifyPath,
@@ -17,34 +18,30 @@ import type { Context } from "../context.ts";
 import { EnvironmentError, EXIT_OK, EXIT_USAGE, UsageError } from "../errors.ts";
 import { gitEnv, runGit } from "../git.ts";
 import { loadVault } from "../store.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const USAGE = `Usage: exo check [--staged] [--strict]
 
 Validates Metrics/events/ and Metrics/registry/ (and the metric notes they depend on).
-  --staged   only the staged event and registry files, read from the git index
+  --staged   only what the commit adds to staged event and registry files (HEAD against the git
+             index); lines may only be appended, never edited, removed or deleted
   --strict   warnings (registry conflicts, dangling targets, duplicate ids) also fail
 Exit codes: 0 ok, 1 findings, 2 environment problem.`;
 
-/** Staged paths (added, copied, modified, renamed) under Metrics/events/ and Metrics/registry/. */
-async function stagedPaths(ctx: Context): Promise<string[]> {
-  const r = await runGit(ctx.root, [
-    "diff",
-    "--cached",
-    "--name-only",
-    "-z",
-    "--no-renames",
-    "--diff-filter=ACMR",
-    "--",
-    "Metrics/events/",
-    "Metrics/registry/",
-  ]);
+/** Staged paths (any status; a rename shows as delete plus add) under Metrics/events/ and Metrics/registry/. */
+async function stagedPaths(ctx: Context): Promise<{ path: string; deleted: boolean; added: boolean }[]> {
+  const r = await runGit(ctx.root, ["diff", "--cached", "--name-status", "-z", "--no-renames", "--", "Metrics/events/", "Metrics/registry/"]);
   if (r.code !== 0) throw new EnvironmentError(`git diff --cached failed: ${r.stderr.trim()}`, { code: "git-failed" });
-  return r.stdout.split("\0").filter((p) => p !== "");
+  const parts = r.stdout.split("\0");
+  const out: { path: string; deleted: boolean; added: boolean }[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ path: parts[i + 1]!, deleted: parts[i]!.startsWith("D"), added: parts[i]!.startsWith("A") });
+  return out;
 }
 
-/** The bytes of a path as staged in the index (stage 0). */
-async function stagedBytes(ctx: Context, path: string): Promise<Uint8Array | string> {
-  const p = Bun.spawn(["git", "cat-file", "blob", `:${path}`], {
+/** The bytes of a blob (`:path` is the index, `HEAD:path` the last commit), or an error text. */
+async function blobBytes(ctx: Context, spec: string): Promise<Uint8Array | string> {
+  const p = Bun.spawn(["git", "cat-file", "blob", spec], {
     cwd: ctx.root,
     env: gitEnv(),
     stdin: "ignore",
@@ -76,11 +73,19 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   }
 
   if (!staged) {
-    const { findings, files } = checkVault(loadVault(ctx.root));
+    const vault = loadVault(ctx.root);
+    const { findings, files } = checkVault(vault);
+    for (const f of [...vault.files.events, ...vault.files.registry]) {
+      try {
+        findings.push(...crlfFindings(f.path, readFileSync(join(ctx.root, f.path))));
+      } catch {
+        /* unreadable files are reported by the loader */
+      }
+    }
     return emit(ctx, findings, files, strict);
   }
 
-  const paths = (await stagedPaths(ctx)).filter((p) => classifyPath(p).kind !== "keep");
+  const paths = (await stagedPaths(ctx)).filter((p) => classifyPath(p.path).kind !== "keep");
   if (paths.length === 0) {
     if (ctx.json) ctx.printJson(reportJson(buildReport([], 0, strict)));
     else ctx.print("Nothing to check: no event or registry files are staged.");
@@ -88,17 +93,30 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   }
 
   // Metric notes and the whole-log warnings come from the working tree; the files themselves
-  // from the index.
+  // from HEAD and the index: only what the commit adds is validated, and it may only add.
   const vault = loadVault(ctx.root);
   const notes = checkNotes(vault.files.notes);
   const findings: Finding[] = [];
-  for (const path of paths) {
-    const content = await stagedBytes(ctx, path);
-    if (typeof content === "string") {
-      findings.push({ severity: "error", file: path, code: "unreadable", message: `cannot read the staged content: ${content}` });
-      continue;
+  for (const { path, deleted, added } of paths) {
+    let staged: Uint8Array | undefined;
+    if (!deleted) {
+      const b = await blobBytes(ctx, `:${path}`);
+      if (typeof b === "string") {
+        findings.push({ severity: "error", file: path, code: "unreadable", message: `cannot read the staged content: ${b}` });
+        continue;
+      }
+      staged = b;
     }
-    findings.push(...checkFileContent(path, content, notes.declared));
+    let head: Uint8Array | undefined;
+    if (!added) {
+      const b = await blobBytes(ctx, `HEAD:${path}`);
+      if (typeof b === "string") {
+        findings.push({ severity: "error", file: path, code: "unreadable", message: `cannot read the committed content: ${b}` });
+        continue;
+      }
+      head = b;
+    }
+    findings.push(...checkStagedChange(path, head, staged, notes.declared));
   }
   // Working-tree findings that need the whole log never fail a commit (unless --strict).
   findings.push(...notes.problems.map((f): Finding => ({ ...f, severity: "warning" })));

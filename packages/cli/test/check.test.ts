@@ -382,6 +382,186 @@ describe("exo check --staged", () => {
 
 // ---------------------------------------------------------------------------------------------
 
+describe("exo check --staged: only appends", () => {
+  const line = (n: number, over: Rec = {}) => JSON.stringify(ev(n, over)) + "\n";
+  const codes = (r: ExoRun) => failing(r).map((e) => `${e.line ?? "-"}:${e.code}`);
+
+  /** A vault with `text` committed as the mac event file. */
+  function committed(text: string): TestVault {
+    const v = makeVault();
+    v.write(EV, text);
+    v.git(["add", EV]);
+    v.git(["commit", "-q", "-m", "log"]);
+    return v;
+  }
+  function stageText(v: TestVault, text: string, rel = EV) {
+    v.write(rel, text);
+    v.git(["add", "--", rel]);
+  }
+  const staged = (v: TestVault) => v.exo(["check", "--staged", "--json"]);
+
+  test("a valid append passes and only counts the file", async () => {
+    const v = committed(line(1));
+    stageText(v, line(1) + line(2));
+    const r = await staged(v);
+    expect(r.code).toBe(0);
+    expect(r.json).toEqual({ status: "ok", files: 1, errors: [], warnings: [] });
+  });
+
+  test("a brand-new file is validated completely", async () => {
+    const v = makeVault();
+    stageText(v, line(1) + "{bad\n" + line(2, { src: "relay" }));
+    expect(codes(await staged(v)).sort()).toEqual(["2:invalid-json", "3:src-mismatch"]);
+  });
+
+  test("appended bad lines are rejected with real line numbers", async () => {
+    const v = committed(line(1) + line(2));
+    stageText(
+      v,
+      line(1) + line(2) + "{bad\n" + line(5, { metric: "sport.sparring" }) + line(6, { src: "relay" }) + "<<<<<<< HEAD\n" + line(7).replace("\n", "\r\n"),
+    );
+    expect(codes(await staged(v))).toEqual(["3:invalid-json", "4:undeclared-metric", "5:src-mismatch", "6:conflict-marker", "7:crlf-line-ending"]);
+  });
+
+  test("the final-newline rule applies to the staged file", async () => {
+    const v = committed(line(1));
+    stageText(v, line(1) + line(2).trimEnd());
+    expect(codes(await staged(v))).toEqual(["2:missing-final-newline"]);
+  });
+
+  test("Defect A1 (check level): old undeclared metric is a warning in --staged, an error in full mode", async () => {
+    const v = committed(line(1) + line(2, { metric: "sport.sparring" }));
+    stageText(v, v.read(EV) + line(3));
+    const r = await staged(v);
+    expect(r.code).toBe(0);
+    expect(warnings(r)).toContainEqual(expect.objectContaining({ file: EV, code: "older-problems" }));
+    const text = await v.exo(["check", "--staged"]);
+    expect(text.stdout).toContain(
+      `warning ${EV} older-problems 1 older problem in the already committed part of this file; run \`exo check\` to see them`,
+    );
+    const full = await v.exo(["check", "--json"]);
+    expect(codes(full)).toEqual(["2:undeclared-metric"]);
+  });
+
+  test("Defect A2 (check level): a committed torn line does not fail a valid append", async () => {
+    const v = committed(line(1) + "{torn\n");
+    stageText(v, v.read(EV) + line(3));
+    expect((await staged(v)).code).toBe(0);
+    expect(codes(await v.exo(["check", "--json"]))).toEqual(["2:invalid-json"]);
+  });
+
+  test("newline repair is accepted: HEAD without final newline, then newline, then new lines", async () => {
+    const v = committed(line(1) + line(2).trimEnd());
+    stageText(v, line(1) + line(2) + line(3));
+    const r = await staged(v);
+    expect(r.code).toBe(0);
+    expect(warnings(r)).toEqual([]); // the missing newline is repaired by this commit, not an older problem
+  });
+
+  test("newline repair: a bad appended line is numbered after the repaired line", async () => {
+    const v = committed(line(1) + line(2).trimEnd());
+    stageText(v, line(1) + line(2) + "{bad\n");
+    expect(codes(await staged(v))).toEqual(["3:invalid-json"]);
+  });
+
+  test("a torn last line that is continued (not newline-separated) is not an append", async () => {
+    const v = committed(line(1) + line(2).trimEnd());
+    stageText(v, line(1) + line(2).trimEnd() + " \n");
+    expect(codes(await staged(v))).toEqual(["2:not-append-only"]);
+  });
+
+  test("Defect B: a changed committed line is rejected and named", async () => {
+    const v = committed(line(1) + line(2) + line(3));
+    stageText(v, line(1) + line(2, { value: 99 }) + line(3));
+    const r = await staged(v);
+    expect(r.code).toBe(1);
+    expect(failing(r)).toEqual([expect.objectContaining({ file: EV, line: 2, code: "not-append-only" })]);
+    expect(failing(r)[0]!.message).toContain("exo fix");
+    expect(failing(r)[0]!.message).toContain("exo undo");
+    expect((await v.exo(["check", "--staged"])).stdout).toContain(`error   ${EV}:2 not-append-only`);
+  });
+
+  test("Defect B: a removed line is rejected", async () => {
+    const v = committed(line(1) + line(2) + line(3));
+    stageText(v, line(1) + line(3));
+    expect(codes(await staged(v))).toEqual(["2:not-append-only"]);
+  });
+
+  test("Defect B: a shrunk file (last line removed) is rejected at the first missing line", async () => {
+    const v = committed(line(1) + line(2));
+    stageText(v, line(1));
+    expect(codes(await staged(v))).toEqual(["2:not-append-only"]);
+  });
+
+  test("Defect B: reordered lines are rejected", async () => {
+    const v = committed(line(1) + line(2));
+    stageText(v, line(2) + line(1));
+    expect(codes(await staged(v))).toEqual(["1:not-append-only"]);
+  });
+
+  test("Defect B: an appended line together with an edit of an old line is rejected", async () => {
+    const v = committed(line(1) + line(2));
+    stageText(v, line(1) + line(2, { value: 5 }) + line(3));
+    expect(codes(await staged(v))).toEqual(["2:not-append-only"]);
+  });
+
+  test("Defect B: deleting a valid log file is file-deleted; the summary still counts it", async () => {
+    const v = committed(line(1));
+    v.git(["rm", "-q", EV]);
+    const r = await staged(v);
+    expect(r.code).toBe(1);
+    expect(failing(r)).toEqual([expect.objectContaining({ file: EV, code: "file-deleted" })]);
+    expect((r.json as { files: number }).files).toBe(1);
+    expect((await v.exo(["check", "--staged"])).stdout).toContain("failed: 1 error, 0 warnings, 1 file checked");
+  });
+
+  test("deleting a registry file is file-deleted too", async () => {
+    const v = makeVault();
+    v.write(REG_MAC, jsonl(entity(1, "mac", [])));
+    v.git(["add", REG_MAC]);
+    v.git(["commit", "-q", "-m", "reg"]);
+    v.git(["rm", "-q", REG_MAC]);
+    expect(failing(await staged(v))).toEqual([expect.objectContaining({ file: REG_MAC, code: "file-deleted" })]);
+  });
+
+  test("deleting a committed conflict copy, placeholder or stray file is allowed", async () => {
+    const v = makeVault();
+    const paths = ["Metrics/events/2026-11/mac 2.jsonl", "Metrics/events/2026-11/.mac.jsonl.icloud", "Metrics/events/2026-11/notes.txt"];
+    for (const p of paths) v.write(p, "x\n");
+    v.git(["add", "-f", "-A"]);
+    v.git(["commit", "-q", "-m", "mistakes"]);
+    v.git(["rm", "-q", ...paths]);
+    const r = await staged(v);
+    expect(r.code).toBe(0);
+    expect((r.json as { files: number }).files).toBe(3);
+  });
+
+  test("a mode change with identical bytes adds nothing and passes", async () => {
+    const v = committed(line(1) + "{torn\n");
+    v.git(["update-index", "--chmod=+x", EV]);
+    expect(v.git(["diff", "--cached", "--summary"])).toContain("mode change");
+    const r = await staged(v);
+    expect(r.code).toBe(0);
+    expect(warnings(r)).toEqual([]);
+  });
+
+  test("a staged rename of an event file is a deletion of the old path and a new file at the new path", async () => {
+    const v = committed(line(1));
+    v.git(["mv", EV, "Metrics/events/2026-11/relay.jsonl"]);
+    const r = await staged(v);
+    expect(codes(r).sort()).toEqual(["-:file-deleted", "1:src-mismatch"].sort());
+    expect((r.json as { files: number }).files).toBe(2);
+  });
+
+  test("full mode reports CRLF line endings", async () => {
+    const v = makeVault();
+    v.write(EV, line(1).replace("\n", "\r\n") + line(2));
+    expect(codes(await v.exo(["check", "--json"]))).toEqual(["1:crlf-line-ending"]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
 describe("checker (pure functions)", () => {
   const declared = new Set(["sport.boxing"]);
 

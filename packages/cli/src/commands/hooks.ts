@@ -11,7 +11,7 @@ const USAGE = `Usage: exo hooks install [--force]
 
 Writes the pre-commit hook into the clone's hooks directory (git rev-parse --git-path hooks).
 The hook runs "exo check --staged" only when files under Metrics/events/ or Metrics/registry/
-are staged; every other commit passes untouched and needs no bun.
+are staged or deleted; every other commit passes untouched and needs no bun.
   --force   replace a pre-commit hook that exo did not write (the old one is saved as
             pre-commit.before-exo)`;
 
@@ -28,7 +28,7 @@ ${HOOK_MARKER} (written by "exo hooks install", exo ${version}; re-run it to upd
 # EXO_BIN overrides the script to run (tests run the CLI from source).
 
 # NUL-separated names, so every file name is handled; .gitkeep files do not count.
-staged=$(git diff --cached --name-only -z --no-renames --diff-filter=ACMR -- Metrics/events/ Metrics/registry/ \\
+staged=$(git diff --cached --name-only -z --no-renames --diff-filter=ACDMR -- Metrics/events/ Metrics/registry/ \\
   | tr '\\000' '\\n' | grep -v '/\\.gitkeep$' | head -n 1)
 [ -n "$staged" ] || exit 0
 

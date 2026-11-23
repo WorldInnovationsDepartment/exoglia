@@ -124,13 +124,104 @@ describe("pre-commit hook in real commits", () => {
     expect((await commit(v)).code).toBe(0);
   });
 
-  test("deleting a metrics file is not blocked", async () => {
+  test("deleting a valid log file is rejected (file-deleted); the commit does not happen", async () => {
     const v = await hooked();
     stage(v, EV, good);
     expect((await commit(v)).code).toBe(0);
+    const head = v.git(["rev-parse", "HEAD"]);
     v.git(["rm", "-q", EV]);
-    expect((await commit(v, "rm")).code).toBe(0);
+    const r = await commit(v, "rm");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("file-deleted");
+    expect(r.out).toContain(EV);
+    expect(v.git(["rev-parse", "HEAD"])).toBe(head);
   });
+
+  test("deleting a committed conflict copy 'mac 2.jsonl' is allowed", async () => {
+    const v = await hooked();
+    const rel = "Metrics/events/2026-11/mac 2.jsonl";
+    v.write(rel, good);
+    v.git(["add", "-f", "--", rel]);
+    v.git(["commit", "-q", "--no-verify", "-m", "mistake"]);
+    v.git(["rm", "-q", rel]);
+    expect((await commit(v, "cleanup")).code).toBe(0);
+  });
+
+  test("a staged rename of an event file is rejected (the old path is deleted)", async () => {
+    const v = await hooked();
+    stage(v, EV, good);
+    expect((await commit(v)).code).toBe(0);
+    v.git(["mv", EV, "Metrics/events/2026-11/relay.jsonl"]);
+    const r = await commit(v, "mv");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("file-deleted");
+  });
+
+  test("Defect B: an edited committed line is rejected and the line is named", async () => {
+    const v = await hooked();
+    const two = good + JSON.stringify(ev(2)) + "\n";
+    stage(v, EV, two);
+    expect((await commit(v)).code).toBe(0);
+    stage(v, EV, good + JSON.stringify(ev(2, { value: 99 })) + "\n");
+    const r = await commit(v, "edit");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain(`${EV}:2 not-append-only`);
+    expect(r.out).toContain("exo fix");
+  });
+
+  test("Defect A1: a note broken after the first event does not block a later append; a warning is shown", async () => {
+    const v = await hooked();
+    stage(v, EV, good);
+    expect((await commit(v)).code).toBe(0);
+    stage(v, "Metrics/sport.boxing.md", v.read("Metrics/sport.boxing.md").replace("value_type: duration", "value_type: durations"));
+    v.git(["commit", "-q", "--no-verify", "-m", "break note"]);
+    const basketball = JSON.stringify(ev(2, { metric: "sport.basketball", value: 60 })) + "\n";
+    stage(v, EV, good + basketball);
+    const r = await commit(v, "basketball");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("older-problems");
+    expect(r.out).toContain("1 older problem");
+    expect(r.out).toContain("run `exo check`");
+    const full = await v.exo(["check"]);
+    expect(full.code).toBe(1);
+    expect(full.stdout).toContain("undeclared-metric");
+  });
+
+  test("Defect A1: the declaring note deleted: a later append to the same file commits", async () => {
+    const v = await hooked();
+    stage(v, EV, good);
+    expect((await commit(v)).code).toBe(0);
+    v.git(["rm", "-q", "Metrics/sport.boxing.md"]);
+    v.git(["commit", "-q", "--no-verify", "-m", "drop note"]);
+    stage(v, EV, good + JSON.stringify(ev(2, { metric: "sport.basketball", value: 60 })) + "\n");
+    const r = await commit(v, "basketball");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("older-problems");
+    expect((await v.exo(["check"])).code).toBe(1);
+  });
+
+  test("Defect A2: a torn line already committed does not block a valid appended line", async () => {
+    const v = await hooked();
+    stage(v, EV, good + "{torn\n");
+    v.git(["commit", "-q", "--no-verify", "-m", "torn"]);
+    stage(v, EV, good + "{torn\n" + JSON.stringify(ev(3)) + "\n");
+    const r = await commit(v, "valid");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("1 older problem");
+    const full = await v.exo(["check", "--json"]);
+    expect(JSON.stringify(full.json)).toContain("invalid-json");
+  });
+
+  test("an appended bad line is still rejected, with its real line number", async () => {
+    const v = await hooked();
+    stage(v, EV, good + good.replace(id(1), id(2)));
+    expect((await commit(v)).code).toBe(0);
+    stage(v, EV, v.read(EV) + "{bad\n");
+    const r = await commit(v, "bad");
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain(`${EV}:3 invalid-json`);
+  });
+
 });
 
 describe("bun and exo.js are missing", () => {
