@@ -28,10 +28,12 @@ import {
   proposeMetric,
   renderMetricNote,
   validateAlias,
+  validateAliasRemoved,
   validateCreated,
   validateEntity,
   type CreatedRecord,
   type EventRecord,
+  type LearnedAlias,
   type Located,
   type MetricDef,
   type RegistryRecord,
@@ -46,7 +48,7 @@ import { readPending, removePending, writePending } from "../pending.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderApplied, renderDuplicate, renderLoggedSummary } from "../summary.ts";
-import { applyWrite, assertWritableRepo, newIds, warnIfNotCommitted } from "../write.ts";
+import { applyWrite, assertWritableRepo, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
 import { eventJson, metricLookup, syncJson } from "./log.ts";
 
 const USAGE = "Usage: exo confirm <proposal-id> [--no-sync]";
@@ -56,8 +58,8 @@ function parseArgs(argv: string[]): { id?: string; noSync: boolean; help: boolea
   for (const a of argv) {
     if (a === "--no-sync") o.noSync = true;
     else if (a === "--help" || a === "-h") o.help = true;
-    else if (a.startsWith("-")) throw new UsageError(`exo confirm: unknown option ${JSON.stringify(a)}\n${USAGE}`);
-    else if (o.id !== undefined) throw new UsageError(`exo confirm takes one proposal id\n${USAGE}`);
+    else if (a.startsWith("-")) throw new UsageError(`confirm: unknown option ${JSON.stringify(a)}\n${USAGE}`);
+    else if (o.id !== undefined) throw new UsageError(`confirm takes one proposal id\n${USAGE}`);
     else o.id = a;
   }
   return o;
@@ -80,7 +82,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     ctx.print(USAGE);
     return 0;
   }
-  if (args.id === undefined) throw new UsageError(`exo confirm needs the proposal id printed by exo log\n${USAGE}`);
+  if (args.id === undefined) throw new UsageError(`confirm needs the proposal id printed by exo log\n${USAGE}`);
   const proposal = args.id;
   const writer = await ctx.writerId();
 
@@ -201,7 +203,8 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     }
     const withNotes = notes.length === 0 ? vault.registry : buildRegistry({ notes: [...vault.files.notes, ...notes], records: vault.registryRecords });
 
-    // 2. New entities and learned aliases.
+    // 2. New entities and learned aliases (and learned aliases that the answers replace).
+    const forget: LearnedAlias[] = [];
     for (const d of p.decisions) {
       if (d.kind === "create_entity") {
         const existing = withNotes.entity(d.metric, d.entity_kind, d.name);
@@ -260,6 +263,25 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
             continue;
           }
         }
+        // The name matched several targets exactly and still asks, so more than one of them may
+        // have a learned alias for it (two clones each learned a different answer before they
+        // synced). Forget every learned alias of this name that points elsewhere, so exactly one
+        // remains and decides from now on, on every clone.
+        const sameName = (l: LearnedAlias) => fold(l.alias) === fold(d.alias);
+        const isTarget = (l: LearnedAlias) =>
+          d.entity_kind !== undefined && d.name !== undefined
+            ? l.metric === d.metric && l.entity_kind === d.entity_kind && l.name !== undefined && fold(l.name) === fold(d.name)
+            : l.metric === d.metric && l.entity_kind === undefined;
+        const sameScope = (l: LearnedAlias) =>
+          d.entity_kind !== undefined ? l.metric === d.metric && l.entity_kind === d.entity_kind : l.entity_kind === undefined;
+        if (d.candidates !== undefined) {
+          for (const l of withNotes.learnedAliases) if (sameName(l) && sameScope(l) && !isTarget(l)) forget.push(l);
+        }
+        // Already learned for this target (by another clone): nothing new to learn.
+        if (d.candidates !== undefined && withNotes.learnedAliases.some((l) => sameName(l) && isTarget(l))) {
+          applied.push(d);
+          continue;
+        }
         const rec: Record<string, unknown> = { kind: "alias", id: newId(), recorded_at: recordedAt, src: writer, alias: d.alias, metric: d.metric };
         if (d.entity_kind !== undefined && d.name !== undefined) {
           rec.entity_kind = d.entity_kind;
@@ -269,6 +291,17 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
         records.push(must(validateAlias(rec), "alias record"));
         applied.push(d);
       }
+    }
+    // An `alias-removed` only takes effect when its id is greater than the alias record's.
+    const forgetId = idsAfter(now, forget.map((l) => l.id));
+    for (const l of forget) {
+      const rec: Record<string, unknown> = { kind: "alias-removed", id: forgetId(), recorded_at: recordedAt, src: writer, alias: l.alias, metric: l.metric };
+      if (l.entity_kind !== undefined && l.name !== undefined) {
+        rec.entity_kind = l.entity_kind;
+        rec.name = l.name;
+      }
+      rec.capture = captureId;
+      records.push(must(validateAliasRemoved(rec), "alias-removed record"));
     }
 
     // 3. Rebuild the registry with everything and re-plan the stored batch against it.

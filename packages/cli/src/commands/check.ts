@@ -29,17 +29,36 @@ Validates Metrics/events/ and Metrics/registry/ (and the metric notes they depen
   --strict   warnings (registry conflicts, dangling targets, duplicate ids) also fail
 Exit codes: 0 ok, 1 findings, 2 environment problem.`;
 
-/** Staged paths (any status; a rename shows as delete plus add) under Metrics/events/ and Metrics/registry/. */
-async function stagedPaths(ctx: Context): Promise<{ path: string; deleted: boolean; added: boolean }[]> {
+/**
+ * Where the vault root sits below the repository's top level (`""` when it is the top level,
+ * else e.g. `"notes/vault/"`). Paths in git's output and in `<rev>:<path>` specs are relative to
+ * the top level; the checker works with vault-relative paths.
+ */
+async function vaultPrefix(ctx: Context): Promise<string> {
+  const r = await runGit(ctx.root, ["rev-parse", "--show-prefix"]);
+  if (r.code !== 0) throw new EnvironmentError(`git rev-parse --show-prefix failed: ${r.stderr.trim()}`, { code: "git-failed" });
+  return r.stdout.replace(/\r?\n$/, "");
+}
+
+/**
+ * Staged paths (any status; a rename shows as delete plus add) under this vault's
+ * Metrics/events/ and Metrics/registry/, vault-relative.
+ */
+async function stagedPaths(ctx: Context, prefix: string): Promise<{ path: string; deleted: boolean; added: boolean }[]> {
+  // Pathspecs are relative to the working directory (the vault root), output paths to the top level.
   const r = await runGit(ctx.root, ["diff", "--cached", "--name-status", "-z", "--no-renames", "--", "Metrics/events/", "Metrics/registry/"]);
   if (r.code !== 0) throw new EnvironmentError(`git diff --cached failed: ${r.stderr.trim()}`, { code: "git-failed" });
   const parts = r.stdout.split("\0");
   const out: { path: string; deleted: boolean; added: boolean }[] = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ path: parts[i + 1]!, deleted: parts[i]!.startsWith("D"), added: parts[i]!.startsWith("A") });
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const top = parts[i + 1]!;
+    if (!top.startsWith(prefix)) continue;
+    out.push({ path: top.slice(prefix.length), deleted: parts[i]!.startsWith("D"), added: parts[i]!.startsWith("A") });
+  }
   return out;
 }
 
-/** The bytes of a blob (`:path` is the index, `HEAD:path` the last commit), or an error text. */
+/** The bytes of a blob (`:path` is the index, `HEAD:path` the last commit; top-level paths), or an error text. */
 async function blobBytes(ctx: Context, spec: string): Promise<Uint8Array | string> {
   const p = Bun.spawn(["git", "cat-file", "blob", spec], {
     cwd: ctx.root,
@@ -69,7 +88,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     else if (a === "--help" || a === "-h") {
       ctx.print(USAGE);
       return EXIT_OK;
-    } else throw new UsageError(`exo check: unknown argument "${a}"\n\n${USAGE}`);
+    } else throw new UsageError(`check: unknown argument "${a}"\n\n${USAGE}`);
   }
 
   if (!staged) {
@@ -85,7 +104,8 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     return emit(ctx, findings, files, strict);
   }
 
-  const paths = (await stagedPaths(ctx)).filter((p) => classifyPath(p.path).kind !== "keep");
+  const prefix = await vaultPrefix(ctx);
+  const paths = (await stagedPaths(ctx, prefix)).filter((p) => classifyPath(p.path).kind !== "keep");
   if (paths.length === 0) {
     if (ctx.json) ctx.printJson(reportJson(buildReport([], 0, strict)));
     else ctx.print("Nothing to check: no event or registry files are staged.");
@@ -100,7 +120,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   for (const { path, deleted, added } of paths) {
     let staged: Uint8Array | undefined;
     if (!deleted) {
-      const b = await blobBytes(ctx, `:${path}`);
+      const b = await blobBytes(ctx, `:${prefix}${path}`);
       if (typeof b === "string") {
         findings.push({ severity: "error", file: path, code: "unreadable", message: `cannot read the staged content: ${b}` });
         continue;
@@ -109,7 +129,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     }
     let head: Uint8Array | undefined;
     if (!added) {
-      const b = await blobBytes(ctx, `HEAD:${path}`);
+      const b = await blobBytes(ctx, `HEAD:${prefix}${path}`);
       if (typeof b === "string") {
         findings.push({ severity: "error", file: path, code: "unreadable", message: `cannot read the committed content: ${b}` });
         continue;

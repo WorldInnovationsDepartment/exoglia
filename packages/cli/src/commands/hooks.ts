@@ -92,15 +92,15 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     ctx.print(USAGE);
     return EXIT_OK;
   }
-  if (sub === undefined) throw new UsageError(`exo hooks: missing subcommand (install)\n\n${USAGE}`);
-  if (sub !== "install") throw new UsageError(`exo hooks: unknown subcommand "${sub}" (install)\n\n${USAGE}`);
+  if (sub === undefined) throw new UsageError(`hooks: missing subcommand (install)\n\n${USAGE}`);
+  if (sub !== "install") throw new UsageError(`hooks: unknown subcommand "${sub}" (install)\n\n${USAGE}`);
   let force = false;
   for (const a of argv.slice(1)) {
     if (a === "--force") force = true;
     else if (a === "--help" || a === "-h") {
       ctx.print(USAGE);
       return EXIT_OK;
-    } else throw new UsageError(`exo hooks install: unknown argument "${a}"\n\n${USAGE}`);
+    } else throw new UsageError(`hooks install: unknown argument "${a}"\n\n${USAGE}`);
   }
 
   const dir = await hooksDir(ctx);

@@ -4,7 +4,7 @@
 import { formatMarkdownTable } from "@exoglia/core";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
-import { loadVault } from "../store.ts";
+import { loadVault, readerWarning } from "../store.ts";
 
 export const HELP = `Usage: exo entities [--metric <id>] [--json]
 
@@ -27,11 +27,11 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       metric = a.slice("--metric=".length);
       if (metric === "") throw new UsageError("--metric needs a metric id");
     } else if (a.startsWith("-")) throw new UsageError(`unknown option ${a} for exo entities`);
-    else throw new UsageError(`exo entities takes no arguments, got "${a}"`);
+    else throw new UsageError(`entities takes no arguments, got "${a}"`);
   }
 
   const vault = loadVault(ctx.root);
-  for (const p of vault.problems) ctx.warn(`warning: ${p.message} (skipped; run \`exo check\` for details)`);
+  for (const p of vault.problems) ctx.warn(readerWarning(p));
   if (metric !== undefined && !vault.registry.metric(metric)) {
     throw new UsageError(`unknown metric "${metric}"; run exo metrics to list the declared ones`);
   }

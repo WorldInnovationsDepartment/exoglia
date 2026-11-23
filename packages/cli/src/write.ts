@@ -20,7 +20,7 @@
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createUlidFactory, parseMetricNote, serializeRecords, type LogRecord, type RegistryRecord } from "@exoglia/core";
+import { createUlidFactory, parseMetricNote, serializeRecords, ulidTime, type LogRecord, type RegistryRecord } from "@exoglia/core";
 import { appendBatch } from "./append.ts";
 import type { Context } from "./context.ts";
 import { EnvironmentError } from "./errors.ts";
@@ -64,6 +64,18 @@ export interface WriteResult {
 /** A ULID factory on the context's clock (`EXO_NOW` aware), monotonic within the process. */
 export function newIds(ctx: Pick<Context, "now">): () => string {
   return createUlidFactory({ now: () => ctx.now().getTime() });
+}
+
+/**
+ * A ULID factory whose ids sort after every id in `after`. A record that cancels another (an
+ * `alias-removed`, a later `supersede`) only takes effect when its id is greater, and ids minted by
+ * two processes in the same millisecond are unordered: when the clock `now` has not moved past
+ * the newest of `after`, ids are minted from the millisecond after it.
+ */
+export function idsAfter(now: Date, after: Iterable<string>): () => string {
+  let floor = 0;
+  for (const id of after) floor = Math.max(floor, ulidTime(id) + 1);
+  return createUlidFactory({ now: () => Math.max(now.getTime(), floor) });
 }
 
 function assertLockHeld(ctx: Pick<Context, "gitDir">): void {

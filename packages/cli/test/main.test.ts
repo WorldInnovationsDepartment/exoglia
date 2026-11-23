@@ -54,6 +54,48 @@ describe("dispatch", () => {
     }
   });
 
+  test("the usage lists every option the commands accept, e.g. query --timeout and import --map", async () => {
+    const r = await capture(["--help"]);
+    expect(r.stdout).toContain('query "<sql>" [--limit N] [--timeout <seconds>]');
+    expect(r.stdout).toContain('import wetware <export.json> [--dry-run] [--no-sync] [--map "<name>=<metric id>"]...');
+  });
+
+  test("every usage error line starts with exactly one \"exo: \"", async () => {
+    const d = repo();
+    const cases = [
+      ["log", "x"],
+      ["confirm"],
+      ["confirm", "--bogus"],
+      ["confirm", "a", "b"],
+      ["undo"],
+      ["undo", "--bogus"],
+      ["undo", "a", "b"],
+      ["undo", "--text", ""],
+      ["fix"],
+      ["fix", "x"],
+      ["fix", "x", "a"],
+      ["fix", "x", "--bogus"],
+      ["fix", "x", "a=1"],
+      ["fix", "01KB9999999999999999999999", "unit=h"],
+      ["query"],
+      ["query", "a", "b"],
+      ["status", "x"],
+      ["metrics", "x"],
+      ["entities", "x"],
+      ["check", "x"],
+      ["hooks"],
+      ["hooks", "x"],
+      ["hooks", "install", "x"],
+      ["import"],
+    ];
+    for (const argv of cases) {
+      const r = await capture(argv, { cwd: d });
+      expect([argv, r.code]).toEqual([argv, 1]);
+      expect([argv, r.stderr]).toEqual([argv, expect.stringMatching(/^exo: (?!exo[ :])/)]);
+      expect([argv, r.stderr]).toEqual([argv, expect.not.stringMatching(/^exo: exo/m)]);
+    }
+  });
+
   test("no command and unknown commands are usage errors (exit 1); --json prints one error object", async () => {
     expect((await capture([])).code).toBe(1);
     const u = await capture(["frobnicate"]);

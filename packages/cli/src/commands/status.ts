@@ -4,7 +4,7 @@
 import { computeStatus, localDate, renderStatus, type StatusPeriod } from "@exoglia/core";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
-import { loadVault } from "../store.ts";
+import { loadVault, readerWarning } from "../store.ts";
 
 export const HELP = `Usage: exo status [--period week|month] [--json]
 
@@ -25,14 +25,14 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       period = v;
     } else if (a.startsWith("--period=")) period = a.slice("--period=".length);
     else if (a.startsWith("-")) throw new UsageError(`unknown option ${a} for exo status`);
-    else throw new UsageError(`exo status takes no arguments, got "${a}"`);
+    else throw new UsageError(`status takes no arguments, got "${a}"`);
   }
   if (period !== "week" && period !== "month") {
     throw new UsageError(`--period must be week or month, got "${period}"`);
   }
 
   const vault = loadVault(ctx.root);
-  for (const p of vault.problems) ctx.warn(`warning: ${p.message} (skipped; run \`exo check\` for details)`);
+  for (const p of vault.problems) ctx.warn(readerWarning(p));
   const today = localDate(ctx.now().toISOString(), await ctx.defaultTz());
   const report = computeStatus({
     events: vault.log.events,

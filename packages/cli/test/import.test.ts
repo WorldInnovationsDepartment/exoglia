@@ -114,7 +114,7 @@ describe("real run", () => {
     const head0 = v.git(["rev-parse", "HEAD"]).trim();
     const r = await imp(v, FIXTURE);
     expect(r.code).toBe(0);
-    expect(r.stdout).toMatch(/^Imported 16 events, 3 entities, 1 notes/);
+    expect(r.stdout).toMatch(/^Imported 16 events, 3 entities, 1 note from /);
     expect(r.stdout).toContain("Stored locally; push pending (no-sync).");
 
     const lines = v.lines(EVENTS);
@@ -163,6 +163,37 @@ describe("real run", () => {
     expect(r.stdout).toContain("Notes to create: none");
     expect(r.stdout).toContain("16 rows already imported");
     expect(snapshot(v)).toEqual(before);
+  });
+
+  test("counts of one are singular: 1 event, 1 entity, 1 note, 1 row", async () => {
+    const v = makeVault();
+    const one = fixture();
+    // One set of one exercise, and one timed-exercise entry (its metric note is created).
+    const timed = fixture().workout_entries.find((e) => e.exercise_name === "Jump Rope")!;
+    one.workout_entries = [one.workout_entries[0]!];
+    one.exercises = one.exercises.filter((e) => e.id === one.workout_entries[0]!.exercise_id);
+    one.goals = [];
+    one.body_weight_entries = [];
+    one.diary_entries = [];
+    const file = exportFile(one);
+    const r = await imp(v, file);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/^Imported 1 event, 1 entity, 0 notes from /);
+    expect(v.git(["log", "-1", "--format=%s"])).toBe("metrics: import wetware (1 event, 1 entity)");
+    const again = await imp(v, file);
+    expect(again.stdout).toContain("  1 row already imported (workout entries 1, body weights 0, diary entries 0)");
+
+    const w = makeVault();
+    const t = fixture();
+    t.workout_entries = [timed];
+    t.exercises = t.exercises.filter((e) => e.id === timed.exercise_id);
+    t.goals = [];
+    t.body_weight_entries = [];
+    t.diary_entries = [];
+    const rt = await imp(w, exportFile(t));
+    expect(rt.code).toBe(0);
+    expect(rt.stdout).toMatch(/^Imported 1 event, 0 entities, 1 note from /);
+    expect(rt.stdout).toMatch(/\(.*, 1 entry\)/);
   });
 
   test("a longer export appends only the new rows, continuing set_index in the same session", async () => {
@@ -485,6 +516,26 @@ describe("validation", () => {
       /body_weight_entries #1: weight_kg must be a number/,
     ],
     [
+      "no source and no exported_at: said to be missing, never \"undefined\"",
+      () => {
+        const d: Row = fixture();
+        delete d.source;
+        delete d.exported_at;
+        return exportFile(d);
+      },
+      /^exo: \S*wetware-export\.json is not a valid Wetware export; nothing was written:\n {2}export: source is missing \(expected "wetware"\)\n {2}export: exported_at is missing \(expected an ISO-8601 instant\)\n$/,
+    ],
+    [
+      "a row without id, an exercise without modality",
+      () => {
+        const d = fixture();
+        delete d.goals[0]!.id;
+        delete d.exercises[0]!.modality;
+        return exportFile(d);
+      },
+      /exercises #1: modality is missing \(expected "reps" or "timed"\)[\s\S]*goals: row 1: id is missing \(expected an integer\)/,
+    ],
+    [
       "an entry for an unknown exercise",
       () => {
         const d = fixture();
@@ -501,6 +552,7 @@ describe("validation", () => {
       const r = await imp(v, file());
       expect(r.code).toBe(1);
       expect(r.stderr).toMatch(message);
+      expect(r.stderr).not.toContain("undefined");
       expect(snapshot(v)).toEqual(before);
     });
   }

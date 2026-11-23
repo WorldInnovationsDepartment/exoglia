@@ -38,6 +38,19 @@ export interface Vault {
 
 const byPath = <T extends { path: string }>(a: T, b: T): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
+/** Reader problems after which the content is still read (nothing was left out). */
+const READ_ANYWAY = new Set(["missing-final-newline", "invalid-utf8"]);
+
+/**
+ * The stderr line of the reading commands for one reader problem: "skipped" only when a line
+ * really was left out (README "Resolved view").
+ */
+export function readerWarning(p: Pick<Problem, "code" | "message">): string {
+  return READ_ANYWAY.has(p.code)
+    ? `warning: ${p.message} (run \`exo check\` for details)`
+    : `warning: ${p.message} (skipped; run \`exo check\` for details)`;
+}
+
 /** Loads and resolves everything under `<root>/Metrics`. Never throws on bad file content. */
 export function loadVault(root: string): Vault {
   const files = listMetricsFiles(root);

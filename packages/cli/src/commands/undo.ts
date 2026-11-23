@@ -8,9 +8,7 @@
 import {
   buildCapture,
   buildDelete,
-  createUlidFactory,
   isUlid,
-  ulidTime,
   validateAliasRemoved,
   type EventRecord,
   type RegistryRecord,
@@ -23,7 +21,7 @@ import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderEventGroups } from "../summary.ts";
-import { applyWrite, assertWritableRepo, warnIfNotCommitted } from "../write.ts";
+import { applyWrite, assertWritableRepo, idsAfter, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
 const USAGE = `Usage: exo undo <capture-id|last> [--text "<user message>"] [--no-sync]`;
@@ -43,14 +41,14 @@ function parseArgs(argv: string[]): Args {
     else if (a === "--help" || a === "-h") o.help = true;
     else if (a === "--text") {
       const v = argv[++i];
-      if (v === undefined) throw new UsageError(`exo undo: --text needs a value\n${USAGE}`);
+      if (v === undefined) throw new UsageError(`undo: --text needs a value\n${USAGE}`);
       o.text = v;
     } else if (a.startsWith("--text=")) o.text = a.slice("--text=".length);
-    else if (a.startsWith("-")) throw new UsageError(`exo undo: unknown option ${JSON.stringify(a)}\n${USAGE}`);
-    else if (o.target !== undefined) throw new UsageError(`exo undo takes one capture id or "last"\n${USAGE}`);
+    else if (a.startsWith("-")) throw new UsageError(`undo: unknown option ${JSON.stringify(a)}\n${USAGE}`);
+    else if (o.target !== undefined) throw new UsageError(`undo takes one capture id or "last"\n${USAGE}`);
     else o.target = a;
   }
-  if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`exo undo: --text must not be empty\n${USAGE}`);
+  if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`undo: --text must not be empty\n${USAGE}`);
   return o;
 }
 
@@ -72,9 +70,9 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     ctx.print(USAGE);
     return 0;
   }
-  if (args.target === undefined) throw new UsageError(`exo undo needs a capture id or "last"\n${USAGE}`);
+  if (args.target === undefined) throw new UsageError(`undo needs a capture id or "last"\n${USAGE}`);
   const target = args.target;
-  if (target !== "last" && !isUlid(target)) throw new UsageError(`exo undo: ${JSON.stringify(target)} is neither a capture id nor "last"\n${USAGE}`);
+  if (target !== "last" && !isUlid(target)) throw new UsageError(`undo: ${JSON.stringify(target)} is neither a capture id nor "last"\n${USAGE}`);
   const writer = await ctx.writerId();
 
   const out = await withLock(
@@ -89,27 +87,24 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
         // The newest capture of THIS writer that still has a live event (captures are sorted ascending).
         const mine = log.captures.filter((c) => c.src === writer && log.liveEventsOfCapture(c.id).length > 0);
         const last = mine[mine.length - 1];
-        if (last === undefined) throw new UsageError("exo undo: nothing to undo (this writer has no capture with live events)");
+        if (last === undefined) throw new UsageError("undo: nothing to undo (this writer has no capture with live events)");
         captureId = last.id;
       } else {
         if (!log.captureById.has(target)) {
           const what = log.eventById.has(target) ? "an event id (use exo fix, or undo its capture)" : "not a capture in the log";
-          throw new UsageError(`exo undo: ${target} is ${what}`);
+          throw new UsageError(`undo: ${target} is ${what}`);
         }
         captureId = target;
       }
 
       const events = log.liveEventsOfCapture(captureId);
-      if (events.length === 0) throw new UsageError(`exo undo: capture ${captureId} has no live events (already undone)`);
+      if (events.length === 0) throw new UsageError(`undo: capture ${captureId} has no live events (already undone)`);
       const learned = vault.registry.aliasesLearnedBy(captureId);
 
       const now = ctx.now();
       const recordedAt = now.toISOString();
-      // An `alias-removed` only takes effect when its id is greater than the alias record's, and
-      // ids minted by two processes in the same millisecond are unordered: when the clock has not
-      // moved past the aliases being removed, mint from the millisecond after them.
-      const floor = learned.reduce((m, l) => Math.max(m, ulidTime(l.id) + 1), 0);
-      const newId = createUlidFactory({ now: () => Math.max(now.getTime(), floor) });
+      // An `alias-removed` only takes effect when its id is greater than the alias record's.
+      const newId = idsAfter(now, learned.map((l) => l.id));
       const logRecords: LogRecord[] = [];
       let undoCapture: string | undefined;
       if (args.text !== undefined) {

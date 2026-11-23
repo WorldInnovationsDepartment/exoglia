@@ -9,7 +9,7 @@
 import { DEFAULT_ROW_LIMIT, formatMarkdownTable, rowsToObjects, runQuery } from "@exoglia/core";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
-import { loadVault, openDb } from "../store.ts";
+import { loadVault, openDb, readerWarning } from "../store.ts";
 
 /** Default and environment names of the supervision limits. */
 export const DEFAULT_TIMEOUT_SECONDS = 10;
@@ -27,8 +27,8 @@ entities and goals. Anything that writes, attaches or changes settings is reject
   --json      {"status":"ok","columns":[...],"rows":[{...}],"truncated":bool}`;
 
 /** One stderr line per skipped line / unreadable file, so stdout stays parseable. */
-function reportProblems(ctx: Context, problems: readonly { message: string }[]): void {
-  for (const p of problems) ctx.warn(`warning: ${p.message} (skipped; run \`exo check\` for details)`);
+function reportProblems(ctx: Context, problems: readonly { code: string; message: string }[]): void {
+  for (const p of problems) ctx.warn(readerWarning(p));
 }
 
 function parseLimit(raw: string): number {
@@ -80,9 +80,9 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     else if (a.startsWith("-") && a !== "-") throw new UsageError(`unknown option ${a} for exo query`);
     else positional.push(a);
   }
-  if (positional.length === 0) throw new UsageError(`exo query needs the SQL as its one argument\n\n${HELP}`);
+  if (positional.length === 0) throw new UsageError(`query needs the SQL as its one argument\n\n${HELP}`);
   if (positional.length > 1) {
-    throw new UsageError(`exo query takes exactly one argument (the SQL, quoted); got ${positional.length}`);
+    throw new UsageError(`query takes exactly one argument (the SQL, quoted); got ${positional.length}`);
   }
 
   const worker = ctx.env.EXO_QUERY_WORKER === "1";

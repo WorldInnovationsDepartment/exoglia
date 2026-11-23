@@ -38,6 +38,11 @@ import {
 } from "@exoglia/core";
 
 export const IMPORT_WRITER = "import-wetware";
+
+/** `1 event`, `2 events`. */
+function counted(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
 /** Zone of the noon fallback for backfilled rows. */
 export const BACKFILL_TZ = "Europe/Kyiv";
 
@@ -127,6 +132,9 @@ export function formatProblem(p: ImportProblem): string {
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const describe = (v: unknown): string => (v === null ? "null" : Array.isArray(v) ? "an array" : `${typeof v} ${JSON.stringify(v)}`);
+/** `<field> must be <want>, got <what>`, or `<field> is missing (expected <want>)` when it is absent. */
+const mustBe = (field: string, want: string, v: unknown): string =>
+  v === undefined ? `${field} is missing (expected ${want})` : `${field} must be ${want}, got ${describe(v)}`;
 
 class RowChecker {
   readonly problems: ImportProblem[] = [];
@@ -205,9 +213,9 @@ export function parseWetwareExport(text: string): ImportResult<WetwareExport> {
   if (!isObj(data)) return { ok: false, problems: [{ table: "export", message: "expected a JSON object at the top level" }] };
   const problems: ImportProblem[] = [];
   if (data.source !== "wetware")
-    problems.push({ table: "export", message: `source must be "wetware", got ${describe(data.source)}` });
+    problems.push({ table: "export", message: mustBe("source", '"wetware"', data.source) });
   if (typeof data.exported_at !== "string" || normalizeInstant(data.exported_at) === null)
-    problems.push({ table: "export", message: `exported_at must be an ISO-8601 instant, got ${describe(data.exported_at)}` });
+    problems.push({ table: "export", message: mustBe("exported_at", "an ISO-8601 instant", data.exported_at) });
   for (const t of TABLES) {
     if (!Array.isArray(data[t])) problems.push({ table: t, message: `the export has no "${t}" array` });
   }
@@ -235,7 +243,7 @@ export function parseWetwareExport(text: string): ImportResult<WetwareExport> {
       const id = typeof rawId === "number" && Number.isSafeInteger(rawId) ? rawId : undefined;
       const c = new RowChecker(table, raw, id);
       if (id === undefined) {
-        problems.push({ table, message: `row ${i + 1}: id must be an integer, got ${describe(rawId)}` });
+        problems.push({ table, message: `row ${i + 1}: ${mustBe("id", "an integer", rawId)}` });
         return;
       }
       if (seen.has(id)) {
@@ -256,7 +264,7 @@ export function parseWetwareExport(text: string): ImportResult<WetwareExport> {
     const tags = c.stringArray("tags");
     const modality = row.modality;
     if (modality !== "reps" && modality !== "timed") {
-      c.problems.push({ table: "exercises", id, message: `modality must be "reps" or "timed", got ${describe(modality)}` });
+      c.problems.push({ table: "exercises", id, message: mustBe("modality", '"reps" or "timed"', modality) });
       return null;
     }
     if (name === null || tags === null) return null;
@@ -802,8 +810,8 @@ export function planImport(input: PlanInput): ImportResult<ImportPlan> {
     capture = r.value;
   }
 
-  const parts = [`${events.length} events`, `${registryRecords.length} entities`];
-  if (notes.length > 0) parts.push(`${notes.length} new ${notes.length === 1 ? "metric" : "metrics"}`);
+  const parts = [counted(events.length, "event"), counted(registryRecords.length, "entity", "entities")];
+  if (notes.length > 0) parts.push(counted(notes.length, "new metric"));
   return {
     ok: true,
     value: {
@@ -872,7 +880,7 @@ export function renderImportText(o: ImportOutcome): string[] {
   if (o.status === "dry_run") out.push(`Dry run: nothing written. Wetware export ${src}`);
   else if (o.status === "imported")
     out.push(
-      `Imported ${r.totals.to_import} events, ${r.entities.to_declare.length} entities, ${r.notes.length} notes from ${src} · capture ${o.capture}`,
+      `Imported ${counted(r.totals.to_import, "event")}, ${counted(r.entities.to_declare.length, "entity", "entities")}, ${counted(r.notes.length, "note")} from ${src} · capture ${o.capture}`,
     );
   else out.push(`Nothing to import from ${src}: everything is already imported.`);
 
@@ -898,7 +906,7 @@ export function renderImportText(o: ImportOutcome): string[] {
 
   out.push("Timed exercises:");
   if (r.timed.length === 0) out.push("  none with entries");
-  for (const t of r.timed) out.push(`  ${t.exercise} → ${t.metric} (${HOW[t.how]}, ${t.entries} ${t.entries === 1 ? "entry" : "entries"})`);
+  for (const t of r.timed) out.push(`  ${t.exercise} → ${t.metric} (${HOW[t.how]}, ${counted(t.entries, "entry", "entries")})`);
 
   out.push("Goals:");
   if (r.goals.length === 0) out.push("  none");
@@ -919,7 +927,7 @@ export function renderImportText(o: ImportOutcome): string[] {
   if (skippedRows === 0 && s.exercises.length === 0) out.push("  nothing");
   if (skippedRows > 0)
     out.push(
-      `  ${skippedRows} rows already imported (workout entries ${s.already_imported.workout_entries}, body weights ${s.already_imported.body_weight_entries}, diary entries ${s.already_imported.diary_entries})`,
+      `  ${counted(skippedRows, "row")} already imported (workout entries ${s.already_imported.workout_entries}, body weights ${s.already_imported.body_weight_entries}, diary entries ${s.already_imported.diary_entries})`,
     );
   for (const e of s.exercises) out.push(`  exercise ${e.exercise}: ${e.reason}`);
 
