@@ -117,6 +117,12 @@ export function renderDecision(d: Decision): string {
     case "alias": {
       const scope = d.entity_kind !== undefined ? ` (${d.metric} ${d.entity_kind})` : " (metric)";
       const target = d.name !== undefined ? quote(d.name) : d.metric;
+      if (d.candidates !== undefined && d.candidates.length > 1) {
+        // The name matches several targets exactly: say so, name them all, ask about one.
+        const names = d.candidates.map((c) => (d.name !== undefined ? quote(c) : c));
+        const list = names.length === 2 ? `both ${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+        return `${quote(d.alias)} matches ${list}${scope}: did you mean ${target}?`;
+      }
       return d.reason === "close"
         ? `${quote(d.alias)} → did you mean ${target}?${scope}`
         : `${quote(d.alias)} → same as ${target}?${scope}`;

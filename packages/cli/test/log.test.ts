@@ -164,11 +164,15 @@ describe("exo log: validation (nothing written)", () => {
       expect(r.code).toBe(1);
       expect(r.stderr).toContain("unknown batch field");
     }
-    for (const extra of [{ create: true }, { declare: { metric: "sport.sparring" } }]) {
+    for (const extra of [{ declare: { metric: "sport.sparring" } }]) {
       const r = await log(v, { text: "x", events: [{ metric: "sport.sparring", value: 40, unit: "min", ...extra }] });
       expect(r.code).toBe(1);
       expect(r.stderr).toContain("event 1: unknown field");
     }
+    // The event field `create` only turns a question into a creation PROPOSAL, still to be confirmed.
+    const c = await log(v, { text: "x", events: [{ metric: "sport.sparring", value: 40, unit: "min", create: true }] }, ["--dry-run"]);
+    expect(c.code).toBe(0);
+    expect(c.stdout).toStartWith("Dry run: nothing was stored and nothing was parked.\nConfirmation would be needed:\n1. Create metric sport.sparring");
     expect(snapshot(v)).toEqual(before);
   });
 });

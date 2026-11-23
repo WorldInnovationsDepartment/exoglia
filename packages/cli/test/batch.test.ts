@@ -238,9 +238,12 @@ describe("resolution and decisions", () => {
     const q = plan({ text: "x", events: [{ metric: "sport.sparring", value: 40, unit: "min" }] });
     expect(q.decisions[0]).toMatchObject({ kind: "create_metric", metric: "sport.sparring", def: { title: "Sparring" } });
   });
-  test("an undeclared malformed metric id without suggest is an error", () => {
-    const p = plan({ text: "x", events: [{ metric: "Boxing", value: 40 }] });
+  test("an undeclared malformed metric id without suggest is an error; one naming a metric exactly uses it", () => {
+    const p = plan({ text: "x", events: [{ metric: "Sparring Session", value: 40 }] });
     expect(p.errors[0]).toMatchObject({ event: 1, field: "metric", code: "unknown-metric" });
+    const q = plan({ text: "x", events: [{ metric: "Boxing", value: 40 }] });
+    expect(q.outcome).toBe("logged");
+    expect(q.records[0]?.metric).toBe("sport.boxing");
   });
   test("a Cyrillic name with no suggest.metric cannot be proposed (error asks for an id)", () => {
     const p = plan({ text: "x", events: [{ name: "sparring", value: 40, unit: "min" }] });
@@ -324,4 +327,106 @@ test("Batch type accepts the README example", () => {
     events: [set("dumbbell press", 16, 56), set("dumbbell press", 8, 68), { name: "boxing", value: 90, unit: "min", at: "2026-11-18" }],
   };
   expect(parseBatch(b).ok).toBe(true);
+});
+
+describe("ambiguous names, create, metric id typos, rejected inputs", () => {
+  const presses = () => state([entity("bench press", ["press"]), entity("overhead press", ["press"])]);
+  test("an ambiguous entity name is a question that names every candidate", () => {
+    const p = plan({ text: "x", events: [set("press", 5, 60)] }, presses());
+    expect(p.decisions).toEqual([
+      { kind: "alias", events: [1], reason: "close", alias: "press", metric: "gym.set", entity_kind: "exercise", name: "bench press", candidates: ["bench press", "overhead press"] },
+    ]);
+    expect(renderPendingMessage("P1", p.decisions).split("\n")[1]).toBe('1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?');
+    const s = plan({ text: "x", events: [{ ...set("press", 5, 60), same_as: "overhead press" }] }, presses());
+    expect(renderPendingMessage("P1", s.decisions).split("\n")[1]).toBe('1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "overhead press"?');
+  });
+  test("three candidates and metric candidates are worded the same way", () => {
+    const three = state([entity("bench press", ["press"]), entity("leg press", ["press"]), entity("overhead press", ["press"])]);
+    const p = plan({ text: "x", events: [set("press", 5, 60)] }, three);
+    expect(renderPendingMessage("P1", p.decisions).split("\n")[1]).toBe(
+      '1. "press" matches "bench press", "leg press" and "overhead press" (gym.set exercise): did you mean "bench press"?',
+    );
+    const notes = [...realNotes(), { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxing]\n---\n" }];
+    const v: PlanVault = { ...state(), registry: buildRegistry({ notes, records: [] }), files: { notes } };
+    const m = plan({ text: "x", events: [{ name: "boxing", value: 60 }] }, v);
+    expect(renderPendingMessage("P1", m.decisions).split("\n")[1]).toBe('1. "boxing" matches both sport.boxing and sport.kickboxing (metric): did you mean sport.boxing?');
+  });
+  test("create: true proposes a name close to an existing one instead of asking; it changes nothing for exact names", () => {
+    const v = state([entity("biceps curl")]);
+    const ev = { metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10, kg: 20 } };
+    expect(plan({ text: "x", events: [ev] }, v).decisions[0]).toMatchObject({ kind: "alias", reason: "close", name: "biceps curl" });
+    expect(plan({ text: "x", events: [{ ...ev, create: true }] }, v).decisions).toEqual([
+      { kind: "create_entity", events: [1], metric: "gym.set", entity_kind: "exercise", name: "triceps curl", tags: [], aliases: [], from: "triceps curl" },
+    ]);
+    const exact = plan({ text: "x", events: [{ ...set("biceps curl", 10, 15), create: true }, { name: "boxing", value: 60, create: true }] }, v);
+    expect(exact.outcome).toBe("logged");
+    expect(exact.records.map((r) => r.metric)).toEqual(["gym.set", "sport.boxing"]);
+    const m = plan({ text: "x", events: [{ metric: "sport.rowing", value: 30, unit: "min", create: true }] });
+    expect(m.decisions).toEqual([expect.objectContaining({ kind: "create_metric", metric: "sport.rowing" })]);
+    const f = plan({ text: "x", events: [{ metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10 }, create: false }] }, v);
+    expect(f.decisions[0]).toMatchObject({ kind: "alias", reason: "close" });
+  });
+  test("create must be a boolean and cannot go with same_as", () => {
+    const errs = (e: Record<string, unknown>) => {
+      const r = parseBatch({ text: "x", events: [{ name: "x", value: 1, ...e }] });
+      return r.ok ? [] : r.errors.map((x) => [x.field, x.code]);
+    };
+    expect(errs({ create: "true" })).toEqual([["create", "bad-type"]]);
+    expect(errs({ create: 1 })).toEqual([["create", "bad-type"]]);
+    expect(errs({ create: true, same_as: "boxing" })).toEqual([["create", "create-and-same-as"]]);
+    expect(errs({ create: false, same_as: "boxing" })).toEqual([]);
+    expect(errs({ create: null })).toEqual([]);
+  });
+  test("an undeclared metric id is resolved like a name: exact, close (a question), none (a proposal)", () => {
+    const close = plan({ text: "x", events: [{ metric: "sport.boxin", value: 90, unit: "min" }] });
+    expect(close.decisions).toEqual([{ kind: "alias", events: [1], reason: "close", alias: "sport.boxin", metric: "sport.boxing" }]);
+    expect(close.events[0]).toMatchObject({ metric: "sport.boxing", value: 90 });
+    expect(plan({ text: "x", events: [{ metric: "food.meals", value: 350 }] }).decisions[0]).toMatchObject({ kind: "alias", metric: "food.meal" });
+    expect(plan({ text: "x", events: [{ metric: "sport.sparring", value: 40, unit: "min" }] }).decisions[0]).toMatchObject({ kind: "create_metric", metric: "sport.sparring" });
+    expect(plan({ text: "x", events: [{ metric: "sport.boxin", value: 90, create: true }] }).decisions[0]).toMatchObject({ kind: "create_metric", metric: "sport.boxin" });
+  });
+  test("names without a letter or digit are errors", () => {
+    const p = plan({ text: "x", events: [{ name: "!!!", value: 1 }, { metric: "...", value: 1 }, set("—", 5, 50), { name: "!!!", value: 1, create: true }] });
+    expect(p.outcome).toBe("error");
+    expect(p.decisions).toEqual([]);
+    expect(p.errors.map((e) => [e.event, e.field, e.code])).toEqual([
+      [1, "name", "bad-name"],
+      [2, "metric", "bad-name"],
+      [3, "attrs.exercise", "bad-name"],
+      [4, "name", "bad-name"],
+    ]);
+  });
+  test("at must lie between 2000-01-01 and two days after now", () => {
+    const at = (a: string) => plan({ text: "x", events: [{ metric: "sport.boxing", value: 1, at: a }] });
+    expect(at("1999-12-31T23:59:59Z").errors).toEqual([
+      {
+        event: 1,
+        field: "at",
+        code: "at-out-of-range",
+        message: 'event 1: at "1999-12-31T23:59:59Z" (1999-12-31T23:59:59.000Z) is outside the accepted window: from 2000-01-01T00:00:00.000Z to two days after now (2026-11-25T10:00:00.000Z)',
+      },
+    ]);
+    expect(at("2026-11-25T10:00:01Z").errors[0]?.code).toBe("at-out-of-range");
+    expect(at("2000-01-01T00:00:00Z").outcome).toBe("logged");
+    expect(at("2026-11-25T10:00:00Z").outcome).toBe("logged");
+    expect(at("2014-06-01").outcome).toBe("logged");
+    // exo confirm re-plans with the original log time as eventNow and the current time as now.
+    const late = new Date("2026-11-24T09:00:00.000Z");
+    const p = parseBatch({ text: "x", events: [{ metric: "sport.boxing", value: 1, at: "2026-11-26T09:00:00Z" }] });
+    if (!p.ok) throw new Error("bad batch");
+    expect(planBatch({ batch: p.batch, vault: state(), writer: "mac", defaultTz: "UTC", now: late, eventNow: NOW, newId: createUlidFactory({ now: () => NOW.getTime() }) }).outcome).toBe("logged");
+  });
+  test("tz gets the zone database's capitalisation, and is never swapped for another name", () => {
+    const tzOf = (tz: string) => {
+      const r = parseBatch({ text: "x", tz, events: [{ name: "x", value: 1 }] });
+      return r.ok ? r.batch.tz : null;
+    };
+    expect(tzOf("europe/kyiv")).toBe("Europe/Kyiv");
+    expect(tzOf("EUROPE/KIEV")).toBe("Europe/Kiev");
+    expect(tzOf("Europe/Kyiv")).toBe("Europe/Kyiv");
+    expect(tzOf("Europe/Kiev")).toBe("Europe/Kiev");
+    expect(tzOf("utc")).toBe("UTC");
+    expect(tzOf("america/argentina/buenos_aires")).toBe("America/Argentina/Buenos_Aires");
+    expect(plan({ text: "x", events: [{ metric: "sport.boxing", value: 1 }] }, state(), { tz: "europe/kyiv" }).records[0]?.tz).toBe("Europe/Kyiv");
+  });
 });
