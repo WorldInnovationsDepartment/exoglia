@@ -99,7 +99,7 @@ Unknown fields are rejected: send only the fields named here. Standard input mus
 - `metric` or `name`, exactly one per event. `metric` for the structural ones: `gym.set`, `food.meal`, `habit.read`,
   `body.weight`. For anything the user names in their own words (boxing, basketball, sparring) send `name` exactly as said; the tool resolves aliases deterministically.
   `exo metrics` lists what exists. A name must contain a letter or a digit.
-- `value` and `unit`: send what the user said ("1.5" with unit `h`, "90" with `min`, "180 lb") and let the tool convert. Never convert yourself. Units: minutes `min|h|s|min|h`, mass `kg|g|lb|kg|g`, energy `kcal|kj|kcal`. A `gym.set` event has no `value`.
+- `value` and `unit`: send what the user said ("1.5" with unit `h`, "90" with `min`, "180 lb") and let the tool convert. Never convert yourself. Number words become digits ("an hour and a half" is `1.5` with `h`). Units: minutes `min|h|s|min|h`, mass `kg|g|lb|kg|g`, energy `kcal|kj|kcal`. A `gym.set` event has no `value`.
 - `attrs` per metric:
   - `gym.set`: `exercise` (the user's words), `reps`, `kg` (omit for bodyweight). Optional only when said: `rpe`, `set_type`, `height_cm`, `distance_km`. Do not send `set_index`; the tool numbers sets.
   - `habit.read`: `book` when a book is named.
@@ -109,7 +109,7 @@ Unknown fields are rejected: send only the fields named here. Standard input mus
   "dumbbell press 16x56, 8x68" is two events, in the order spoken. "3 10 at 60" or "3 sets of 10 at 60" is three identical events.
   "pull-ups 10, 8, 6" is three bodyweight events with no `kg`.
 - Exercises are entities of `gym.set`, never new metrics; `exo entities --metric gym.set` is the live list. Send the user's own spelling in
-  `attrs.exercise`; do not silently translate. If you believe it equals a known name, add `"same_as": "<that name>"` to the event: the tool turns it
+  `attrs.exercise` (letter case never matters); do not silently translate. If you believe it equals a known name, add `"same_as": "<that name>"` to the event: the tool turns it
   into one question, and after the yes and `exo confirm` the alias is learned for good. A close spelling needs no `same_as`: the tool finds it and asks.
   An exercise matching nothing is new: send as said (optionally `"suggest": {"tags": ["chest", "push"]}`); a book or food item seen for the first time also asks once.
 - `create: true` only answers "no, it is new" to a did-you-mean question. Never send it on a first attempt, and never together with `same_as`. If the name only looks like an existing one (a Cyrillic letter for a Latin one, a hyphen for a space, trailing punctuation), the tool refuses and names the entry: resend with `same_as`, or ask the user if it truly is something else.
