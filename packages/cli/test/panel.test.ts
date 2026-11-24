@@ -3,7 +3,7 @@
 // contents → core loadMetrics → buildPanelSource → runPanel.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPanelSource, loadMetrics, loadSqlJs, panelToday, parseMetricNote, parseNotePanels, runPanel, type PanelRun } from "@exoglia/core";
@@ -123,28 +123,6 @@ describe("exo panel on the fixture dashboards", () => {
     const syntax = await exoIn(demo, ["panel", "Metrics/dashboards/November.md#Syntax error"]);
     expect([syntax.code, syntax.stderr]).toEqual([1, 'exo: panel 3 ("Syntax error"): near "as": syntax error\n']);
     expect((await exoIn(demo, ["panel", "Metrics/dashboards/November.md#1"])).code).toBe(0);
-  });
-
-  test("the renderer field is ignored: the same rows and output with and without it", async () => {
-    const block = (extra: string) =>
-      ["```exo", "type: bar", "title: Boxing per week", "range: 6w", "unit: min", ...(extra ? [extra] : []), "sql: |",
-        "  select week, sum(value) as minutes from events", "  where metric = 'sport.boxing' and date between :from and :to", "  group by week order by week", "```"].join("\n");
-    writeFileSync(join(demo, "Renderer check.md"), `# Renderer check\n\n${block("")}\n\n${block("renderer: svg")}\n\n${block("renderer: canvas")}\n`);
-    const runs = await Promise.all([1, 2, 3].map((i) => exoIn(demo, ["--json", "panel", `Renderer check.md#${i}`])));
-    const texts = await Promise.all([1, 2, 3].map((i) => exoIn(demo, ["panel", `Renderer check.md#${i}`])));
-    const strip = (j: unknown) => {
-      const { panel, ...rest } = j as { panel: Record<string, unknown> } & Record<string, unknown>;
-      const { index: _i, line: _l, ...p } = panel;
-      return { ...rest, panel: p };
-    };
-    expect(runs.map((r) => [r.code, r.stderr])).toEqual([[0, ""], [0, ""], [0, ""]]);
-    expect((runs[0]!.json as { rows: unknown[] }).rows.length).toBeGreaterThan(0);
-    expect("renderer" in (runs[1]!.json as { panel: object }).panel).toBe(false);
-    expect(strip(runs[1]!.json)).toEqual(strip(runs[0]!.json));
-    expect(strip(runs[2]!.json)).toEqual(strip(runs[0]!.json)); // the name is the plugin's business
-    expect(texts.map((t) => t.code)).toEqual([0, 0, 0]);
-    expect(texts[1]!.stdout).toBe(texts[0]!.stdout);
-    expect(texts[2]!.stdout).toBe(texts[0]!.stdout);
   });
 
   test("selector and path errors", async () => {

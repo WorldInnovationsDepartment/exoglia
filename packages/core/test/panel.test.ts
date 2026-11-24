@@ -24,14 +24,6 @@ describe("parsePanelBlock", () => {
   test("defaults: range 12w, no title, goal or unit", () => {
     expect(spec("type: table\nsql: select 1")).toEqual({ type: "table", title: null, range: "12w", goal: null, unit: null, sql: "select 1" });
   });
-  test("renderer: optional, passed through unchecked (the plugin owns the names); absent when not set", () => {
-    const p = spec("type: bar\nrenderer: svg\nsql: select 1");
-    expect(p.renderer).toBe("svg");
-    expect(p).toEqual({ type: "bar", title: null, range: "12w", goal: null, unit: null, renderer: "svg", sql: "select 1" });
-    expect(spec("type: bar\nrenderer: canvas\nsql: select 1").renderer).toBe("canvas");
-    expect("renderer" in spec("type: bar\nsql: select 1")).toBe(false);
-    expect(problem("type: bar\nrenderer: [svg]\nsql: select 1")).toEqual({ code: "bad-field", message: "renderer must be text, got a list" });
-  });
   test("goal may name a note property", () => {
     expect(spec("type: values\ngoal: goal_week\nsql: select 1").goal).toBe("goal_week");
   });
@@ -57,7 +49,7 @@ describe("parsePanelBlock", () => {
     expect(problem("type: bar\ngoal: [1]\nsql: select 1").code).toBe("bad-goal");
     expect(problem("type: bar\ntittle: x\nsql: select 1")).toEqual({
       code: "unknown-field",
-      message: 'unknown panel field "tittle"; the fields are type, title, range, goal, unit, renderer, sql',
+      message: 'unknown panel field "tittle"; the fields are type, title, range, goal, unit, sql',
     });
     expect(problem("- a\n- b").code).toBe("bad-panel-yaml");
     expect(problem("type: bar\nsql: [unclosed").code).toBe("bad-panel-yaml");
@@ -159,27 +151,6 @@ describe("bindPanelParams", () => {
     const ok = runPanel({ source: { db, dataAsOf: null, notices: [] }, block, properties: { name: "sport.boxing" }, today: TODAY });
     expect(ok.ok && ok.rows).toEqual([[1, "sport.boxing"]]);
     db.close();
-  });
-});
-
-describe("renderer field and runPanel", () => {
-  test("a block with renderer: svg gives the same run as without it", async () => {
-    const db = await dbWith({ events: [ev("2026-11-20", "sport.boxing", 60), ev("2026-11-10", "sport.boxing", 45)] });
-    try {
-      const block = "type: bar\nrange: 4w\nunit: min\nsql: |\n  select week, sum(value) as minutes from events where date between :from and :to group by week order by week\n";
-      const source = { db, dataAsOf: null, notices: [] };
-      const plain = runPanel({ source, block, properties: {}, today: TODAY });
-      const svg = runPanel({ source, block: block.replace("unit: min\n", "unit: min\nrenderer: svg\n"), properties: {}, today: TODAY });
-      expect(plain.ok && svg.ok).toBe(true);
-      if (!plain.ok || !svg.ok) return;
-      expect(svg.panel.renderer).toBe("svg");
-      const { renderer: _r, ...rest } = svg.panel;
-      expect(rest).toEqual(plain.panel);
-      expect(plain.rows.length).toBe(2);
-      expect([svg.columns, svg.rows, svg.params, svg.chart]).toEqual([plain.columns, plain.rows, plain.params, plain.chart]);
-    } finally {
-      db.close();
-    }
   });
 });
 

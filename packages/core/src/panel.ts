@@ -21,7 +21,7 @@ export type PanelType = (typeof PANEL_TYPES)[number];
 export const DEFAULT_PANEL_RANGE = "12w";
 
 /** The fields a panel block may have. */
-export const PANEL_FIELDS = ["type", "title", "range", "goal", "unit", "renderer", "sql"] as const;
+export const PANEL_FIELDS = ["type", "title", "range", "goal", "unit", "sql"] as const;
 
 export type PanelSpec = {
   type: PanelType;
@@ -31,12 +31,6 @@ export type PanelSpec = {
   /** A number, or the name of a note property that holds the number (e.g. `goal_week`); null when absent. */
   goal: number | string | null;
   unit: string | null;
-  /**
-   * The chart renderer the plugin should draw this panel with (`echarts`, `svg`), as written; absent
-   * when the block does not set it. Passed through unchecked: the set of renderers belongs to the
-   * plugin, and the rows do not depend on it (`exo panel` ignores it).
-   */
-  renderer?: string;
   sql: string;
 };
 
@@ -82,7 +76,7 @@ export function parsePanelBlock(source: string): Result<PanelSpec> {
     return fail("bad-panel-yaml", `the panel is not valid YAML: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (data === null || data === undefined) return fail("missing-type", `the panel is empty; it needs at least type and sql`);
-  if (!isPlainObject(data)) return fail("bad-panel-yaml", "the panel must be a YAML mapping of fields (type, title, range, goal, unit, renderer, sql)");
+  if (!isPlainObject(data)) return fail("bad-panel-yaml", "the panel must be a YAML mapping of fields (type, title, range, goal, unit, sql)");
   return readPanelFields(data);
 }
 
@@ -111,8 +105,6 @@ function readPanelFields(data: Record<string, unknown>): Result<PanelSpec> {
   if (!title.ok) return title;
   const unit = text("unit");
   if (!unit.ok) return unit;
-  const renderer = text("renderer");
-  if (!renderer.ok) return renderer;
 
   let range = DEFAULT_PANEL_RANGE;
   const rawRange = data.range;
@@ -130,9 +122,7 @@ function readPanelFields(data: Record<string, unknown>): Result<PanelSpec> {
     else return fail("bad-goal", `goal must be a number or the name of a note property such as goal_week; got ${describe(rawGoal)}`);
   }
 
-  const spec: PanelSpec = { type, title: title.value, range, goal, unit: unit.value, sql };
-  if (renderer.value !== null) spec.renderer = renderer.value.trim();
-  return { ok: true, value: spec };
+  return { ok: true, value: { type, title: title.value, range, goal, unit: unit.value, sql } };
 }
 
 // ---------------------------------------------------------------------------------------------
