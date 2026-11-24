@@ -9,6 +9,8 @@ import { MarkdownRenderChild, Plugin, type MarkdownPostProcessorContext, type TA
 import { panelToday, parseFrontMatter, type PanelRun } from "@exoglia/core";
 import { LazyEngine } from "./engine.ts";
 import { decodeUtf8, isDataPath, type VaultAdapterLike } from "./files.ts";
+import { echartsRenderer } from "./echarts-renderer.ts";
+import { heatmapRenderer } from "./heatmap.ts";
 import { EngineError, Panel, type PanelHost, type PropertiesResult } from "./panel.ts";
 import { ChartRenderers } from "./renderers.ts";
 import { MetricsStore } from "./store.ts";
@@ -95,6 +97,10 @@ export default class ExoDashboards extends Plugin {
       now: () => this.now(),
       unregister: (p) => this.unregister(p),
     };
+
+    // Design decision 4: ECharts draws timeseries, bar and pie; the heatmap is hand-written SVG.
+    this.renderers.register(["timeseries", "bar", "pie"], echartsRenderer);
+    this.renderers.register("heatmap", heatmapRenderer);
 
     this.registerMarkdownCodeBlockProcessor("exo", (source, el, ctx) => this.renderBlock(source, el, ctx));
 

@@ -156,12 +156,13 @@ inlined as base64) and writes
   `.obsidian/community-plugins.json` (other entries there are kept), `Metrics/` copied from
   `fixtures/vault/Metrics/` (synthetic events and registry, the six metric notes, the dashboards
   in `Metrics/dashboards/`), and the notes in `packages/plugin/test-vault/`: `Start here.md`,
-  `No panels.md` (opening it must not start the SQL engine) and `Panel states.md` (full, empty,
-  error and truncated panels). A rebuild replaces `Metrics/` and those notes and leaves Obsidian's
-  own settings in `.obsidian/` alone.
+  `No panels.md` (opening it must not start the SQL engine), `Panel states.md` (full, empty,
+  error and truncated panels) and `Chart gallery.md` (every drawn type in realistic and awkward
+  cases, from rows its SQL generates relative to today). A rebuild replaces `Metrics/` and those
+  notes and leaves Obsidian's own settings in `.obsidian/` alone.
 
 The build fails when `main.js` requires anything but `obsidian`, mentions Node or Electron, or is
-larger than 2.5 MB (it is about 1.1 MB, 0.5 MB gzipped). `packages/plugin/src/generated/` is
+larger than 2.5 MB (it is about 1.7 MB, 0.7 MB gzipped; ECharts is about 0.6 MB of that). `packages/plugin/src/generated/` is
 git-ignored.
 
 How it behaves:
@@ -192,14 +193,42 @@ How it behaves:
   `packages/plugin/styles.css`.
 - **Panel types.** `values` (one number per tile; with a goal a bar with a target tick and
   "180 of 210, 30 remaining") and `table` (a native table) are DOM. `timeseries`, `bar`, `pie` and
-  `heatmap` are drawn by a renderer registered through the `ChartRenderer` interface in
-  `packages/plugin/src/renderers.ts`; until one is registered they show their rows as a table with
-  the note "Chart not drawn yet; showing the rows".
+  `heatmap` are drawn by renderers behind the `ChartRenderer` interface in
+  `packages/plugin/src/renderers.ts` (a type without a renderer shows its rows as a table):
+  - `bar`, `timeseries` and `pie` by ECharts 6 (`src/echarts-renderer.ts`; the option is built in
+    `src/chart-option.ts`): SVG, only line, bar, pie, grid, mark line and legend, no tooltip, no
+    dataZoom, no animation. Bars start at zero; at most five round y ticks with no unit; x ticks
+    read "Nov 16", never `2026-W47`, a few of them and never rotated. A period with no row is a gap
+    (missing weeks, days or months are filled in), a zero is a 2 px stub. The current, incomplete
+    period is lighter (a bar at 45 % opacity, the last segment of a line). A goal is one 1 px line
+    labelled "Goal 210"; with one series, bars that meet it take the accent and the others the
+    neutral. Several lines get direct end labels when they fit and a legend otherwise; at most five
+    series are drawn (the label says "showing 5 of 7 series"). A pie shows five slices and "Other".
+    ECharts needs concrete colours, so `src/theme.ts` resolves the `--exo-*` tokens with
+    getComputedStyle and `src/colour.ts` normalises them to sRGB hex (`oklch()`, `hsl()` and the
+    others by arithmetic, anything else through a 1×1 canvas); the font is the panel's computed
+    interface font. On a theme change (`css-change`) they are re-read and reapplied with
+    `setTheme`: no query runs and nothing is re-created.
+  - `heatmap` by hand-written SVG (`src/heatmap.ts`): weeks as columns, rows Monday to Sunday,
+    month labels, zero plus four steps of the accent (mixed in CSS with `color-mix`), "no data" an
+    empty outlined cell, today outlined, and a legend that names the steps ("1-3, 4-5, 6-7, 8-9").
+    It shows 26 weeks on a phone-width panel and more as the width allows, up to 53, without
+    shrinking the cells to fit a year. Its colours are CSS variables, so a theme change needs no work.
+  - Selection (`src/interaction.ts`): there is no floating tooltip. Hovering, tapping or dragging
+    sideways across a chart (vertical swipes scroll the note: `touch-action: pan-y`) selects the
+    nearest period, slice or day, and its value replaces the footer line ("Nov 16-22: 240 min, goal
+    210", "Oct 19-25: no data"). The mouse leaving, a tap outside the chart, scrolling or Escape
+    restore the footer. With the chart focused (Tab), the arrow keys move the selection. Each chart
+    has `role="img"` and a one-sentence `aria-label` with its latest value.
 
 Tests: `packages/plugin/test/unit.test.ts` (no Obsidian) and `headless.test.ts`, which builds
 `main.js`, loads it against a fake of the Obsidian API with happy-dom, renders the fixture
-dashboards and compares every panel's rows with `exo panel --json` on the same files. Neither can
-show real layout, theme colours or the iPhone; those are checked by hand in the test vault.
+dashboards and compares every panel's rows with `exo panel --json` on the same files, and checks
+the drawn SVG (bars, gaps, goal line, current period, selection readout, theme change without a
+query, resize, disposal, heatmap cells). `charts.test.ts` covers the pure chart code (ticks, label
+thinning, gaps, heatmap steps, colour normalisation, option building) and both renderers in
+happy-dom. None of them can show real layout, fonts, theme colours, the canvas colour path or the
+iPhone; those are checked by hand in the test vault (`Chart gallery.md`).
 
 ## Vault layout
 

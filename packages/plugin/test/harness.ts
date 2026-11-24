@@ -124,6 +124,39 @@ export function createHarness(code: string, vaultRoot: string) {
     realClear(id);
   };
 
+  // happy-dom has no layout and its ResizeObserver never fires. This one reports `layout.width` for
+  // an attached element (0 for a detached one, as a browser would) when observation starts and
+  // whenever the test calls `resizeAll`.
+  const layout = { width: 640 };
+  const observers = new Set<{ cb: (e: any[]) => void; els: Set<Element> }>();
+  const report = (o: { cb: (e: any[]) => void; els: Set<Element> }, el: Element) =>
+    o.cb([{ target: el, contentRect: { width: el.isConnected ? layout.width : 0, height: 0 } }]);
+  class FakeResizeObserver {
+    private o: { cb: (e: any[]) => void; els: Set<Element> };
+    constructor(cb: (e: any[]) => void) {
+      this.o = { cb, els: new Set() };
+      observers.add(this.o);
+    }
+    observe(el: Element) {
+      this.o.els.add(el);
+      setTimeout(() => this.o.els.has(el) && report(this.o, el), 0);
+    }
+    unobserve(el: Element) {
+      this.o.els.delete(el);
+    }
+    disconnect() {
+      this.o.els.clear();
+      observers.delete(this.o);
+    }
+  }
+  (win as any).ResizeObserver = FakeResizeObserver;
+  g.ResizeObserver = FakeResizeObserver;
+  /** Every observed element gets a new width (a window or pane resize). */
+  function resizeAll(width: number): void {
+    layout.width = width;
+    for (const o of [...observers]) for (const el of [...o.els]) report(o, el);
+  }
+
   const processors: Record<string, (src: string, el: HTMLElement, ctx: any) => void> = {};
   class MarkdownRenderChild extends Component {
     containerEl: HTMLElement;
@@ -215,7 +248,7 @@ export function createHarness(code: string, vaultRoot: string) {
     }
   }
 
-  return { win, plugin, app, vault, workspace, adapter, adapterLog, processors, intervals, requires, openNote, restore };
+  return { win, plugin, app, vault, workspace, adapter, adapterLog, processors, intervals, requires, openNote, restore, layout, resizeAll, observers };
 }
 
 /** Waits until `pred` holds (or throws after `ms`). */

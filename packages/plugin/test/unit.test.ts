@@ -298,10 +298,18 @@ describe("theme tokens", () => {
   });
 
   test("no colour or font family in the plugin's code", () => {
+    // ECharts needs a concrete font family, so theme.ts (and only theme.ts) may pass one to the
+    // chart option; there it must come from the computed style: no quoted family name, no literal
+    // assigned to fontFamily, no CSS font-family declaration.
+    const LITERAL_FAMILY = /font-family\s*:|fontFamily\s*[:=]\s*["'`]|["'`][^"'`\n]*\b(?:sans-serif|serif|monospace|system-ui|ui-sans-serif|-apple-system|cursive|fantasy|Inter|Arial|Helvetica|Roboto|Segoe)\b/;
+    let checked = 0;
     for (const f of readdirSync(join(PLUGIN, "src"))) {
       if (!f.endsWith(".ts")) continue;
+      checked++;
       const src = readFileSync(join(PLUGIN, "src", f), "utf8").replace(/\/\/.*$/gm, "");
-      expect({ f, colour: /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(src), font: /fontFamily|font-family/.test(src) }).toEqual({ f, colour: false, font: false });
+      const font = f === "theme.ts" ? LITERAL_FAMILY.test(src) : /fontFamily|font-family/.test(src);
+      expect({ f, colour: /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|\bcolor-mix\(/.test(src), font }).toEqual({ f, colour: false, font: false });
     }
+    expect(checked).toBeGreaterThanOrEqual(16); // the renderers are covered too
   });
 });

@@ -50,6 +50,13 @@ export interface PanelHost {
 /** Re-check files at most this often when panels are merely re-created (Live Preview). */
 export const RECREATE_MAX_AGE_MS = 2000;
 const RESULT_CACHE_MAX = 300;
+/**
+ * The last laid-out width per note and block. Live Preview re-creates a block detached (width 0):
+ * a drawn panel paints its cached result at the remembered width at once, and the ResizeObserver
+ * corrects it when the block is attached, instead of showing the loading placeholder again.
+ */
+const lastWidths = new Map<string, number>();
+const WIDTHS_MAX = 300;
 
 type Outcome = { kind: "run"; run: PanelRun; version: number } | { kind: "failure"; message: string };
 
@@ -252,7 +259,7 @@ export class Panel {
     // Drawn types.
     const renderer = this.host.renderers.get(run.panel.type);
     if (!renderer) return this.replaceBody(renderTable(this.doc, run.columns, run.rows), "full", o, sig, ["Chart not drawn yet; showing the rows"]);
-    if (this.width === 0) this.width = this.measure();
+    if (this.width === 0) this.width = this.measure() || (lastWidths.get(this.widthKey()) ?? 0);
     if (this.width === 0) {
       // Not laid out yet (a code block is rendered before it is attached): draw on the first real width.
       this.pendingDraw = o;
@@ -412,11 +419,18 @@ export class Panel {
     this.ro.observe(this.body);
   }
 
+  private widthKey(): string {
+    return `${this.sourcePath}\u0001${this.block}`;
+  }
+
   /** ResizeObserver callback (also called by tests): width 0 is ignored (detached or hidden). */
   onWidth(w: number): void {
     if (this.disposed || w <= 0) return;
     const changed = w !== this.width;
     this.width = w;
+    lastWidths.delete(this.widthKey());
+    lastWidths.set(this.widthKey(), w);
+    while (lastWidths.size > WIDTHS_MAX) lastWidths.delete(lastWidths.keys().next().value!);
     try {
       if (this.pendingDraw) this.show(this.pendingDraw);
       else if (changed && this.handle) this.handle.resize(w, this.chartContext());

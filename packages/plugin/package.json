@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@exoglia/core": "workspace:*",
+    "echarts": "6.1.0",
     "sql.js": "1.17.0"
   },
   "devDependencies": {

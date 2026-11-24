@@ -21,8 +21,19 @@
   --exo-track: var(--background-modifier-border);
   /* Emphasis: one accent, everything else neutral (rules 7, 14). */
   --exo-accent: var(--color-accent);
-  --exo-neutral: var(--text-faint);
+  /* Bars that miss the goal: between muted and faint text, so the mark keeps 3:1 (rule 9;
+     --text-faint alone is about 2.3:1 on Obsidian's default light background). */
+  --exo-neutral: color-mix(in srgb, var(--text-muted) 50%, var(--text-faint));
   --exo-series-single: var(--color-accent);
+  /* The selected period's band behind the bars or line (rule 25). */
+  --exo-selection: var(--background-modifier-hover);
+  /* Heatmap: zero, then four steps of the accent mixed into the background (rule 21). "No data" is
+     an outline in --exo-rule, so it never looks like a zero. */
+  --exo-heat-zero: var(--background-modifier-border);
+  --exo-heat-1: color-mix(in srgb, var(--color-accent) 28%, var(--background-primary));
+  --exo-heat-2: color-mix(in srgb, var(--color-accent) 52%, var(--background-primary));
+  --exo-heat-3: color-mix(in srgb, var(--color-accent) 76%, var(--background-primary));
+  --exo-heat-4: var(--color-accent);
   /* Series: Mermaid's, then Pele's, then the extended palette (rule 7). */
   --exo-series-1: var(--mermaid-color-1, var(--pele-series-1, var(--color-blue)));
   --exo-series-2: var(--mermaid-color-2, var(--pele-series-2, var(--color-orange)));
@@ -157,6 +168,33 @@
 .exo-panel .exo-table th { position: sticky; top: 0; background: var(--exo-background); text-align: left; }
 .exo-panel .exo-table .exo-num { text-align: right; font-variant-numeric: tabular-nums; }
 .exo-panel .exo-table td.exo-missing { color: var(--exo-text-faint); }
+
+/* ---- Drawn charts (rules 10-17, 21-25, 27) ------------------------------------------------ */
+.exo-chart {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  outline: none;
+}
+.exo-chart:focus-visible { outline: 2px solid var(--exo-accent); outline-offset: -2px; border-radius: var(--exo-radius); }
+/* Read by the ECharts renderer for the tick size (it needs a number, not a variable). */
+.exo-chart-probe { position: absolute; visibility: hidden; font-size: var(--exo-size-smaller); }
+.exo-heat-svg { display: block; overflow: visible; }
+.exo-heat-text { fill: var(--exo-text-muted); font-size: var(--exo-size-smaller); dominant-baseline: middle; }
+.exo-heat-month { dominant-baseline: auto; }
+.exo-heat-cell { stroke: none; }
+.exo-heat-none { fill: none; stroke: var(--exo-rule); stroke-width: 1; }
+.exo-heat-zero { fill: var(--exo-heat-zero); }
+.exo-heat-1 { fill: var(--exo-heat-1); }
+.exo-heat-2 { fill: var(--exo-heat-2); }
+.exo-heat-3 { fill: var(--exo-heat-3); }
+.exo-heat-4 { fill: var(--exo-heat-4); }
+.exo-heat-today { stroke: var(--exo-text-muted); stroke-width: 1.5; }
+.exo-heat-selected { stroke: var(--exo-text); stroke-width: 2; }
 
 /* ---- Motion (rule 17): none ---------------------------------------------------------------- */
 .exo-panel, .exo-panel * { transition: none; animation: none; }

@@ -3,8 +3,8 @@
 // full state into the body element it is given. Whether the drawing is ECharts or hand-written SVG
 // is the renderer's business: nothing else in the plugin knows.
 //
-// Until a renderer is registered for a type, such a panel shows its rows as the native table with
-// a quiet note in the footer.
+// main.ts registers echarts-renderer.ts for timeseries, bar and pie and heatmap.ts for heatmap. A
+// type without a renderer shows its rows as the native table with a quiet note in the footer.
 
 import { isDate, isoWeek, type ChartLabel, type HeatmapChart, type SeriesChart } from "@exoglia/core";
 import type { Period } from "./format.ts";
