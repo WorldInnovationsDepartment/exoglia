@@ -102,7 +102,7 @@ export function diskAdapter(root: string, log: AdapterLog = { list: 0, stat: 0, 
 export type Harness = ReturnType<typeof createHarness>;
 
 /** Installs a happy-dom window as the global DOM and loads `code` (main.js) against the fake API. */
-export function createHarness(code: string, vaultRoot: string) {
+export function createHarness(code: string, vaultRoot: string, opts: { data?: unknown } = {}) {
   const win = new Window({ url: "http://localhost/", width: 800, height: 900 });
   const g = globalThis as any;
   const saved: Record<string, unknown> = {};
@@ -165,6 +165,9 @@ export function createHarness(code: string, vaultRoot: string) {
       this.containerEl = el;
     }
   }
+  // Plugin data (data.json) and the settings tab: what loadData returns, what saveData wrote.
+  const store = { data: opts.data ?? null, saved: [] as unknown[] };
+  const settingTabs: any[] = [];
   class Plugin extends Component {
     app: any;
     manifest: any;
@@ -177,8 +180,77 @@ export function createHarness(code: string, vaultRoot: string) {
       processors[lang] = fn;
       this.register(() => delete processors[lang]);
     }
+    async loadData() {
+      return store.data === null ? null : JSON.parse(JSON.stringify(store.data));
+    }
+    async saveData(d: unknown) {
+      store.data = JSON.parse(JSON.stringify(d));
+      store.saved.push(store.data);
+    }
+    addSettingTab(tab: any) {
+      settingTabs.push(tab);
+      this.register(() => settingTabs.splice(settingTabs.indexOf(tab), 1));
+    }
   }
-  const obsidian = { Plugin, MarkdownRenderChild, Component };
+  class PluginSettingTab {
+    app: any;
+    plugin: any;
+    containerEl: HTMLElement;
+    constructor(app: any, plugin: any) {
+      this.app = app;
+      this.plugin = plugin;
+      this.containerEl = win.document.createElement("div") as unknown as HTMLElement;
+    }
+  }
+  /** Settings rows as plain DOM: a name, a description and a select for a dropdown. */
+  class Setting {
+    settingEl: HTMLElement;
+    constructor(containerEl: HTMLElement) {
+      this.settingEl = win.document.createElement("div") as unknown as HTMLElement;
+      this.settingEl.className = "setting-item";
+      containerEl.append(this.settingEl);
+    }
+    setName(t: string) {
+      const n = win.document.createElement("div");
+      n.className = "setting-item-name";
+      n.textContent = t;
+      this.settingEl.append(n as any);
+      return this;
+    }
+    setDesc(t: string) {
+      const n = win.document.createElement("div");
+      n.className = "setting-item-description";
+      n.textContent = t;
+      this.settingEl.append(n as any);
+      return this;
+    }
+    addDropdown(cb: (d: any) => void) {
+      const select = win.document.createElement("select") as any;
+      this.settingEl.append(select);
+      let handler: ((v: string) => void) | null = null;
+      select.addEventListener("change", () => handler?.(select.value));
+      cb({
+        selectEl: select,
+        addOption(v: string, label: string) {
+          const o = win.document.createElement("option") as any;
+          o.value = v;
+          o.textContent = label;
+          select.append(o);
+          return this;
+        },
+        setValue(v: string) {
+          select.value = v;
+          return this;
+        },
+        onChange(fn: (v: string) => void) {
+          handler = fn;
+          return this;
+        },
+      });
+      return this;
+    }
+  }
+  const obsidian = { Plugin, MarkdownRenderChild, Component, PluginSettingTab, Setting };
 
   const adapterLog: AdapterLog = { list: 0, stat: 0, read: 0 };
   const adapter = diskAdapter(vaultRoot, adapterLog);
@@ -248,7 +320,7 @@ export function createHarness(code: string, vaultRoot: string) {
     }
   }
 
-  return { win, plugin, app, vault, workspace, adapter, adapterLog, processors, intervals, requires, openNote, restore, layout, resizeAll, observers };
+  return { win, plugin, app, vault, workspace, adapter, adapterLog, processors, intervals, requires, openNote, restore, layout, resizeAll, observers, store, settingTabs };
 }
 
 /** Waits until `pred` holds (or throws after `ms`). */

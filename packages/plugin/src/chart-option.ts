@@ -168,7 +168,8 @@ function lastIndex(values: readonly (number | null)[]): number {
   return -1;
 }
 
-function tickLabel(m: SeriesModel, kit: TextKit, i: number): string {
+/** The x tick text of category `i`: a period name ("Nov 16"), else the label shortened to 14 characters. */
+export function tickLabel(m: SeriesModel, kit: TextKit, i: number): string {
   const l = m.labels[i] ?? null;
   if (m.hasPeriod) return kit.period(l);
   const s = l === null ? "—" : String(l);
@@ -245,6 +246,55 @@ function legendRowCount(names: string[], width: number, fontSize: number, kit: T
     x += w;
   }
   return Math.min(rows, 3);
+}
+
+// ---- Marks shared by both renderers -------------------------------------------------------
+
+/** Bar width and the gap between grouped bars (px), shared by both renderers. */
+export function barSizes(m: SeriesModel, l: SeriesLayout): { barWidth: number; gap: number } {
+  const k = m.series.length;
+  const band = l.plotWidth / Math.max(1, l.n);
+  const gap = k > 1 ? 2 : 0;
+  return { barWidth: Math.max(2, Math.min(MAX_BAR, k === 1 ? band * 0.62 : (band * 0.72 - gap * (k - 1)) / k)), gap };
+}
+
+/** Rule 14: with one series and a goal, bars that meet it take the accent (null: no goal colouring). */
+export function meetsGoal(m: SeriesModel, v: number): boolean | null {
+  return m.series.length === 1 && m.goal !== null ? v >= m.goal : null;
+}
+
+/** Where a line's lighter last segment starts and which points get a dot of what size (px across). */
+export type LinePlan = {
+  /** Rule 13: the segment from this index into the current, last period is lighter; -1 for none. */
+  ghostFrom: number;
+  /** Index of the last value, which gets the end dot and the end label; -1 for none. */
+  last: number;
+  dot(i: number): { size: number; thin: boolean; hollow: boolean } | null;
+};
+
+/**
+ * The marks of one line (shared by both renderers): the segment into the current period starts at
+ * the previous point (the previous measurement when a daily line joins across missing days); a dot
+ * marks the selected point, the end, an isolated point, and every measurement of a daily line.
+ */
+export function linePlan(m: SeriesModel, values: readonly (number | null)[], selected: number | null): LinePlan {
+  const n = m.labels.length;
+  let prev = n - 2;
+  if (m.connect) while (prev >= 0 && values[prev] === null) prev--;
+  const ghost = m.current === n - 1 && n >= 2 && prev >= 0 && values[n - 1] !== null && values[prev] !== null;
+  const last = lastIndex(values);
+  return {
+    ghostFrom: ghost ? prev : -1,
+    last,
+    dot(i) {
+      if (values[i] === null || values[i] === undefined) return null;
+      const isolated = (i === 0 || values[i - 1] === null) && (i === n - 1 || values[i + 1] === null);
+      const isSel = selected === i;
+      const isEnd = i === last;
+      if (!(isSel || isEnd || isolated || m.connect)) return null;
+      return { size: isSel ? 9 : isEnd ? 7 : m.connect ? 4 : 5, thin: m.connect && !isSel && !isEnd, hollow: i === m.current };
+    },
+  };
 }
 
 // ---- Option --------------------------------------------------------------------------------
@@ -331,12 +381,9 @@ function goalLine(goal: number, p: Palette): Obj {
 }
 
 function barSeries(m: SeriesModel, l: SeriesLayout, p: Palette, selected: number | null): Obj[] {
-  const k = m.series.length;
-  const band = l.plotWidth / Math.max(1, l.n);
-  const gap = k > 1 ? 2 : 0;
-  const barWidth = Math.max(2, Math.min(MAX_BAR, k === 1 ? band * 0.62 : (band * 0.72 - gap * (k - 1)) / k));
+  const { barWidth, gap } = barSizes(m, l);
   const radius = Math.min(4, barWidth / 2);
-  const byGoal = k === 1 && m.goal !== null;
+  const byGoal = m.series.length === 1 && m.goal !== null;
   return m.series.map((s, si) => ({
     type: "bar",
     id: `s${si}`,
@@ -363,27 +410,24 @@ function lineSeries(m: SeriesModel, l: SeriesLayout, p: Palette, selected: numbe
   m.series.forEach((s, si) => {
     const colour = seriesColour(m, p, si);
     const values = s.values;
-    // Rule 13: the segment into the current period is drawn lighter, as its own series. It starts
-    // at the previous point (the previous measurement when a daily line joins across missing days).
-    let prev = n - 2;
-    if (m.connect) while (prev >= 0 && values[prev] === null) prev--;
-    const ghost = m.current === n - 1 && n >= 2 && prev >= 0 && values[n - 1] !== null && values[prev] !== null;
-    const last = lastIndex(values);
+    const plan = linePlan(m, values, selected);
+    const prev = plan.ghostFrom;
+    const ghost = prev >= 0;
+    const last = plan.last;
     const dot = (i: number, v: number, inGhost: boolean): Obj => {
-      const isolated = (i === 0 || values[i - 1] === null) && (i === n - 1 || values[i + 1] === null);
-      const isSel = selected === i;
-      const isEnd = i === last;
       const item: Obj = { value: v };
-      if (isSel || isEnd || isolated || m.connect) {
+      const d = plan.dot(i);
+      if (d) {
         item.symbol = "circle";
-        item.symbolSize = isSel ? 9 : isEnd ? 7 : m.connect ? 4 : 5;
+        item.symbolSize = d.size;
         item.itemStyle = {
-          color: i === m.current ? p.background : colour,
-          borderColor: i === m.current ? colour : p.background,
-          borderWidth: m.connect && !isSel && !isEnd ? 1 : 2,
+          color: d.hollow ? p.background : colour,
+          borderColor: d.hollow ? colour : p.background,
+          borderWidth: d.thin ? 1 : 2,
           opacity: 1,
         };
       }
+      const isEnd = i === last;
       if (isEnd && l.endLabels) {
         item.label = { show: true, position: "right", distance: 6, formatter: s.name, color: p.muted };
       }
@@ -489,7 +533,8 @@ export function pieOption(slices: Slice[], l: PieLayout, p: Palette, selected: n
   };
 }
 
-function percent(v: number, total: number): string {
+/** A share as the pie labels and readouts print it: "33%", "5.8%". */
+export function percent(v: number, total: number): string {
   const pct = (v / total) * 100;
   return `${pct >= 10 || Number.isInteger(pct) ? Math.round(pct) : pct.toFixed(1)}%`;
 }

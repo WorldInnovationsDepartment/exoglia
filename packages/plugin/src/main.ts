@@ -5,14 +5,15 @@
 // Loading the plugin registers handlers and nothing else: no file is read and the SQL engine is not
 // touched until the first panel renders.
 
-import { MarkdownRenderChild, Plugin, type MarkdownPostProcessorContext, type TAbstractFile } from "obsidian";
+import { MarkdownRenderChild, Plugin, PluginSettingTab, Setting, type App, type MarkdownPostProcessorContext, type TAbstractFile } from "obsidian";
 import { panelToday, parseFrontMatter, type PanelRun } from "@exoglia/core";
 import { LazyEngine } from "./engine.ts";
 import { decodeUtf8, isDataPath, type VaultAdapterLike } from "./files.ts";
 import { echartsRenderer } from "./echarts-renderer.ts";
 import { heatmapRenderer } from "./heatmap.ts";
+import { svgRenderer } from "./svg-renderer.ts";
 import { EngineError, Panel, type PanelHost, type PropertiesResult } from "./panel.ts";
-import { ChartRenderers } from "./renderers.ts";
+import { ChartRenderers, type ChartRenderer, type DrawnType } from "./renderers.ts";
 import { MetricsStore } from "./store.ts";
 import { loadInlinedSqlJs } from "./wasm.ts";
 
@@ -42,6 +43,40 @@ class PanelChild extends MarkdownRenderChild {
 
 type NoteProps = { mtime: number; size: number; result: PropertiesResult; checkedAt: number };
 
+/** The types two renderers can draw (change try-svg-chart-renderer). */
+const CHART_TYPES: readonly DrawnType[] = ["timeseries", "bar", "pie"];
+/** Named renderers for CHART_TYPES; a build may leave one out (the size comparison stubs it to null). */
+const CHART_RENDERERS: readonly [string, ChartRenderer | null][] = [
+  ["echarts", echartsRenderer],
+  ["svg", svgRenderer],
+];
+
+export type Settings = {
+  /** The "Chart renderer" setting: the default renderer for timeseries, bar and pie. */
+  renderer: string;
+};
+export const DEFAULT_SETTINGS: Settings = { renderer: "echarts" };
+
+class ExoSettingTab extends PluginSettingTab {
+  constructor(
+    app: App,
+    private readonly plugin: ExoDashboards,
+  ) {
+    super(app, plugin);
+  }
+  override display(): void {
+    this.containerEl.replaceChildren();
+    new Setting(this.containerEl)
+      .setName("Chart renderer")
+      .setDesc("Draws timeseries, bar and pie panels. A panel's renderer field overrides it.")
+      .addDropdown((d) => {
+        for (const name of this.plugin.renderers.names()) d.addOption(name, name === "svg" ? "SVG" : name === "echarts" ? "ECharts" : name);
+        d.setValue(this.plugin.renderers.defaultName);
+        d.onChange((v) => void this.plugin.setDefaultRenderer(v));
+      });
+  }
+}
+
 export default class ExoDashboards extends Plugin {
   readonly renderers = new ChartRenderers();
   /** Debugging and tests: counters, a clock override and a switch to make the engine fail. */
@@ -59,7 +94,11 @@ export default class ExoDashboards extends Plugin {
     tz: null as string | null,
     log: [] as string[],
     polls: 0,
+    /** Panel queries run (result cache misses); resize and theme changes must not add to it. */
+    queries: 0,
   };
+  /** Saved in data.json. Not `settings`: Obsidian's Plugin declares that name for its own settings API. */
+  prefs: Settings = { ...DEFAULT_SETTINGS };
   private engine!: LazyEngine;
   private store!: MetricsStore;
   private readonly panels = new Set<Panel>();
@@ -96,11 +135,15 @@ export default class ExoDashboards extends Plugin {
       today: () => panelToday(this.now(), this.timeZone()),
       now: () => this.now(),
       unregister: (p) => this.unregister(p),
+      queried: () => void this.debug.queries++,
     };
 
-    // Design decision 4: ECharts draws timeseries, bar and pie; the heatmap is hand-written SVG.
-    this.renderers.register(["timeseries", "bar", "pie"], echartsRenderer);
+    // ECharts and the hand-written SVG renderer both draw timeseries, bar and pie; the setting
+    // picks the default and a panel's `renderer` field overrides it. The heatmap is SVG only.
+    for (const [name, r] of CHART_RENDERERS) if (r) this.renderers.register(CHART_TYPES, r, name);
     this.renderers.register("heatmap", heatmapRenderer);
+    this.renderers.defaultName = this.prefs.renderer;
+    this.addSettingTab(new ExoSettingTab(this.app, this));
 
     this.registerMarkdownCodeBlockProcessor("exo", (source, el, ctx) => this.renderBlock(source, el, ctx));
 
@@ -120,6 +163,20 @@ export default class ExoDashboards extends Plugin {
     this.registerDomEvent(document, "visibilitychange", () => {
       if (document.visibilityState === "visible") this.refreshAll(true);
     });
+
+    // Last, so that everything above is registered synchronously: panels drawn before the saved
+    // setting arrives are redrawn with it.
+    try {
+      const saved: unknown = await this.loadData();
+      const name = saved && typeof saved === "object" ? (saved as Partial<Settings>).renderer : undefined;
+      if (typeof name === "string" && name !== this.prefs.renderer) {
+        this.prefs.renderer = name;
+        this.renderers.defaultName = name;
+        for (const p of this.panels) p.rendererChanged();
+      }
+    } catch {
+      /* defaults */
+    }
   }
 
   override onunload(): void {
@@ -131,6 +188,18 @@ export default class ExoDashboards extends Plugin {
     this.results.clear();
     this.notes.clear();
     this.store?.close();
+  }
+
+  /** The "Chart renderer" setting changed: save it and redraw open panels from their last result. */
+  async setDefaultRenderer(name: string): Promise<void> {
+    this.prefs.renderer = name;
+    this.renderers.defaultName = name;
+    for (const p of this.panels) p.rendererChanged();
+    try {
+      await this.saveData(this.prefs);
+    } catch (e) {
+      this.trace(`saving settings failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** Renders one `exo` block. Never throws: a failure here is shown in place of the panel. */

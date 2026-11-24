@@ -31,23 +31,13 @@ import {
   type TextKit,
 } from "./chart-option.ts";
 import { Selection } from "./interaction.ts";
-import type { ChartContext, ChartHandle, ChartRenderer, DrawnChart } from "./renderers.ts";
+import { bodyHeight, type ChartContext, type ChartHandle, type ChartRenderer, type DrawnChart } from "./renderers.ts";
 import { echartsTheme, readPalette, textWidth, type Palette } from "./theme.ts";
 
 echarts.use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, MarkLineComponent, SVGRenderer]);
 
-/** The body height of a type from its token (`--exo-h-bar: 200px`), for when layout gives none. */
-export function bodyHeight(ctx: ChartContext): number {
-  if (ctx.height > 0) return ctx.height;
-  let raw = "";
-  try {
-    raw = ctx.token(`--exo-h-${ctx.options.type}`);
-  } catch {
-    /* default */
-  }
-  const m = /^\s*([\d.]+)px\s*$/.exec(raw);
-  return m ? Number(m[1]) : 200;
-}
+/** Kept here for callers of this module; the function lives in renderers.ts, shared with the SVG renderer. */
+export { bodyHeight };
 
 type Model = { kind: "series"; m: SeriesModel } | { kind: "pie"; slices: Slice[]; valueName: string; title: string | null; unit: string | null };
 

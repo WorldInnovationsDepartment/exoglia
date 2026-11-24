@@ -3,8 +3,9 @@
 // full state into the body element it is given. Whether the drawing is ECharts or hand-written SVG
 // is the renderer's business: nothing else in the plugin knows.
 //
-// main.ts registers echarts-renderer.ts for timeseries, bar and pie and heatmap.ts for heatmap. A
-// type without a renderer shows its rows as the native table with a quiet note in the footer.
+// main.ts registers echarts-renderer.ts and svg-renderer.ts (by name) for timeseries, bar and pie,
+// and heatmap.ts for heatmap. A type without a renderer shows its rows as the native table with a
+// quiet note in the footer.
 
 import { isDate, isoWeek, type ChartLabel, type HeatmapChart, type SeriesChart } from "@exoglia/core";
 import type { Period } from "./format.ts";
@@ -80,18 +81,88 @@ export interface ChartRenderer {
   render(el: HTMLElement, chart: DrawnChart, ctx: ChartContext): ChartHandle;
 }
 
-/** Renderers by panel type. Register before panels render; unregistered types fall back to a table. */
+/** The name an unnamed registration is kept under: the type's only renderer, whatever is asked. */
+const ANY = "*";
+
+export type RendererPick = { ok: true; renderer: ChartRenderer | undefined; name: string | null } | { ok: false; message: string };
+
+/**
+ * Renderers by panel type and name (change try-svg-chart-renderer, design decision 5). Several named
+ * renderers may draw a type (`echarts`, `svg`); `defaultName` (the "Chart renderer" setting) picks
+ * one when the panel names none, and a panel's `renderer` field overrides it. A renderer registered
+ * without a name is the type's only renderer (the heatmap; tests that stub a type). Register before
+ * panels render; unregistered types fall back to a table.
+ */
 export class ChartRenderers {
-  private map = new Map<DrawnType, ChartRenderer>();
-  register(types: DrawnType | readonly DrawnType[], renderer: ChartRenderer): void {
-    for (const t of typeof types === "string" ? [types] : types) this.map.set(t, renderer);
+  private map = new Map<DrawnType, Map<string, ChartRenderer>>();
+  /** The renderer used when a panel names none; a name no type has falls back to the first registered. */
+  defaultName = "echarts";
+
+  register(types: DrawnType | readonly DrawnType[], renderer: ChartRenderer, name?: string): void {
+    for (const t of typeof types === "string" ? [types] : types) {
+      if (name === undefined) {
+        this.map.set(t, new Map([[ANY, renderer]]));
+        continue;
+      }
+      const m = this.map.get(t) ?? new Map<string, ChartRenderer>();
+      m.delete(ANY);
+      m.set(name, renderer);
+      this.map.set(t, m);
+    }
   }
+
+  /** The renderer that draws `type` when the panel names none. */
   get(type: string): ChartRenderer | undefined {
-    return this.map.get(type as DrawnType);
+    const r = this.resolve(type, null);
+    return r.ok ? r.renderer : undefined;
   }
+
+  /** Every renderer name registered for any type, in registration order. */
+  names(): string[] {
+    const out: string[] = [];
+    for (const m of this.map.values()) for (const n of m.keys()) if (n !== ANY && !out.includes(n)) out.push(n);
+    return out;
+  }
+
+  /**
+   * The renderer for a panel of `type` that asks for `requested` (its `renderer` field) or nothing
+   * (null). An unknown name is an error that names the available renderers; `renderer` undefined
+   * means the type has none (the panel shows its rows as a table).
+   */
+  resolve(type: string, requested: string | null): RendererPick {
+    const names = this.names();
+    if (requested !== null && !names.includes(requested)) {
+      const list = names.length === 0 ? "none is registered" : `the available renderers are ${names.join(", ")}`;
+      return { ok: false, message: `unknown renderer "${requested}"; ${list}` };
+    }
+    const m = this.map.get(type as DrawnType);
+    if (!m) return { ok: true, renderer: undefined, name: null };
+    const only = m.get(ANY);
+    if (only) return { ok: true, renderer: only, name: null };
+    const name = requested ?? this.defaultName;
+    const r = m.get(name);
+    if (r) return { ok: true, renderer: r, name };
+    if (requested !== null) return { ok: false, message: `the ${requested} renderer does not draw ${type} panels; the ones that do are ${[...m.keys()].join(", ")}` };
+    const [first] = m.entries();
+    return first ? { ok: true, renderer: first[1], name: first[0] } : { ok: true, renderer: undefined, name: null };
+  }
+
   clear(): void {
     this.map.clear();
   }
+}
+
+/** The body height of a drawn type from its token (`--exo-h-bar: 200px`), for when layout gives none. */
+export function bodyHeight(ctx: ChartContext): number {
+  if (ctx.height > 0) return ctx.height;
+  let raw = "";
+  try {
+    raw = ctx.token(`--exo-h-${ctx.options.type}`);
+  } catch {
+    /* default */
+  }
+  const m = /^\s*([\d.]+)px\s*$/.exec(raw);
+  return m ? Number(m[1]) : 200;
 }
 
 export function isDrawnType(t: string): t is DrawnType {

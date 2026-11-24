@@ -15,6 +15,7 @@ import {
   type ChartContext,
   type ChartHandle,
   type ChartOptions,
+  type ChartRenderer,
   type ChartRenderers,
   type DrawnChart,
 } from "./renderers.ts";
@@ -45,6 +46,8 @@ export interface PanelHost {
   today(): string;
   now(): Date;
   unregister(panel: Panel): void;
+  /** Called each time a panel runs its query (a result cache miss); counts queries for tests. */
+  queried?(): void;
 }
 
 /** Re-check files at most this often when panels are merely re-created (Live Preview). */
@@ -101,6 +104,7 @@ export class Panel {
   private pendingDraw: Outcome | null = null;
   private handle: ChartHandle | null = null;
   private handleType: string | null = null;
+  private handleRenderer: ChartRenderer | null = null;
   private width = 0;
   private footBase = "";
   private footTitle = "";
@@ -196,6 +200,15 @@ export class Panel {
     }
   }
 
+  /** The default renderer changed (the setting): redraw the shown result, without a query. */
+  rendererChanged(): void {
+    if (this.disposed) return;
+    const o: Outcome | null = this.pendingDraw ?? (this.lastRun ? { kind: "run", run: this.lastRun, version: this.shownVersion } : null);
+    if (!o) return;
+    this.shownSig = null;
+    this.show(o);
+  }
+
   get connected(): boolean {
     return this.root.isConnected;
   }
@@ -219,6 +232,7 @@ export class Panel {
     let run = this.host.results.get(key);
     if (!run) {
       run = runPanel({ source: snap.source, block: this.block, properties: props.properties, today });
+      this.host.queried?.();
       cacheResult(this.host.results, key, run);
     }
     return { kind: "run", run, version: snap.version };
@@ -256,8 +270,10 @@ export class Panel {
     if (chart.kind === "values") return this.replaceBody(renderValues(this.doc, chart), "full", o, sig);
     if (chart.kind === "table") return this.replaceBody(renderTable(this.doc, chart.columns, chart.rows), "full", o, sig);
 
-    // Drawn types.
-    const renderer = this.host.renderers.get(run.panel.type);
+    // Drawn types: the panel's `renderer`, else the plugin's default (the "Chart renderer" setting).
+    const pick = this.host.renderers.resolve(run.panel.type, run.panel.renderer ?? null);
+    if (!pick.ok) return this.paintMessage("error", pick.message, o, sig);
+    const renderer = pick.renderer;
     if (!renderer) return this.replaceBody(renderTable(this.doc, run.columns, run.rows), "full", o, sig, ["Chart not drawn yet; showing the rows"]);
     if (this.width === 0) this.width = this.measure() || (lastWidths.get(this.widthKey()) ?? 0);
     if (this.width === 0) {
@@ -268,7 +284,7 @@ export class Panel {
     }
     this.pendingDraw = null;
     const drawn = chart as DrawnChart;
-    if (this.handle && this.handleType === run.panel.type && this.state === "full") {
+    if (this.handle && this.handleType === run.panel.type && this.handleRenderer === renderer && this.state === "full") {
       this.handle.update(drawn, this.chartContext(run));
       this.paints++;
     } else {
@@ -277,6 +293,7 @@ export class Panel {
       this.body.classList.add("exo-drawn");
       this.handle = renderer.render(this.body, drawn, this.chartContext(run));
       this.handleType = run.panel.type;
+      this.handleRenderer = renderer;
       this.paints++;
     }
     this.setState("full");
@@ -349,6 +366,7 @@ export class Panel {
     const handle = this.handle;
     this.handle = null;
     this.handleType = null;
+    this.handleRenderer = null;
     this.selection = null;
     if (handle) {
       try {
