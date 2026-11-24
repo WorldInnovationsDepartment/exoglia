@@ -1,0 +1,162 @@
+/* exo-dashboards. Design decision 10 of add-metrics-dashboards.
+ *
+ * Every colour and font comes from an Obsidian CSS variable through the tokens below, declared
+ * once. Nothing else in the plugin (this file or the code) names a literal colour or font family.
+ * Because the tokens are `var()` references, a theme or light/dark switch restyles DOM panels with
+ * no redraw. Drawn renderers read them with getComputedStyle (ChartContext.token) or use var().
+ */
+
+/* ---- Tokens ------------------------------------------------------------------------------- */
+.exo-panel {
+  /* Text: never a series colour (rule 6). */
+  --exo-text: var(--text-normal);
+  --exo-text-muted: var(--text-muted);
+  --exo-text-faint: var(--text-faint);
+  --exo-text-error: var(--text-error);
+  /* Surfaces and rules. */
+  --exo-rule: var(--background-modifier-border);
+  --exo-surface: var(--background-secondary);
+  --exo-placeholder: var(--background-modifier-hover);
+  --exo-background: var(--background-primary);
+  --exo-track: var(--background-modifier-border);
+  /* Emphasis: one accent, everything else neutral (rules 7, 14). */
+  --exo-accent: var(--color-accent);
+  --exo-neutral: var(--text-faint);
+  --exo-series-single: var(--color-accent);
+  /* Series: Mermaid's, then Pele's, then the extended palette (rule 7). */
+  --exo-series-1: var(--mermaid-color-1, var(--pele-series-1, var(--color-blue)));
+  --exo-series-2: var(--mermaid-color-2, var(--pele-series-2, var(--color-orange)));
+  --exo-series-3: var(--mermaid-color-3, var(--pele-series-3, var(--color-green)));
+  --exo-series-4: var(--mermaid-color-4, var(--pele-series-4, var(--color-purple)));
+  --exo-series-5: var(--mermaid-color-5, var(--pele-series-5, var(--color-cyan)));
+  --exo-series-6: var(--mermaid-color-6, var(--pele-series-6, var(--color-pink)));
+  --exo-series-7: var(--mermaid-color-7, var(--pele-series-7, var(--color-yellow)));
+  --exo-series-8: var(--mermaid-color-8, var(--pele-series-8, var(--color-red)));
+  /* Type (rule 8). */
+  --exo-font: var(--font-interface);
+  --exo-size-title: var(--font-ui-small);
+  --exo-size-small: var(--font-ui-small);
+  --exo-size-smaller: var(--font-ui-smaller);
+  --exo-weight-strong: var(--font-semibold, 600);
+  --exo-radius: var(--radius-m);
+  /* Body heights per type, fixed before the query runs (rule 2). */
+  --exo-h-timeseries: 200px;
+  --exo-h-bar: 200px;
+  --exo-h-pie: 200px;
+  --exo-h-heatmap: 150px;
+  --exo-h-table: 240px;
+  --exo-h-values: 76px;
+  --exo-h-values-goal: 120px;
+  --exo-h-unknown: 76px;
+}
+
+/* ---- Shell: title, body, one footer line (rules 1-4) -------------------------------------- */
+.exo-panel {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px 8px;
+  border: 1px solid var(--exo-rule);
+  border-radius: var(--exo-radius);
+  background: transparent;
+  color: var(--exo-text);
+  font-family: var(--exo-font);
+  font-variant-numeric: tabular-nums;
+}
+.exo-panel-head {
+  /* Left-aligned, clear of Live Preview's edit button at the top right. */
+  padding-right: 2.25em;
+  margin-bottom: 6px;
+  min-height: 1.4em;
+}
+.exo-panel-head.exo-hidden { display: none; }
+.exo-panel-title {
+  font-size: var(--exo-size-title);
+  font-weight: var(--exo-weight-strong);
+  color: var(--exo-text);
+  letter-spacing: normal;
+  line-height: 1.4;
+}
+.exo-panel-body {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--exo-h-unknown);
+  overflow: hidden;
+}
+.exo-type-timeseries .exo-panel-body { height: var(--exo-h-timeseries); }
+.exo-type-bar .exo-panel-body { height: var(--exo-h-bar); }
+.exo-type-pie .exo-panel-body { height: var(--exo-h-pie); }
+.exo-type-heatmap .exo-panel-body { height: var(--exo-h-heatmap); }
+.exo-type-table .exo-panel-body { height: var(--exo-h-table); }
+.exo-type-values .exo-panel-body { height: var(--exo-h-values); }
+.exo-type-values.exo-has-goal .exo-panel-body { height: var(--exo-h-values-goal); }
+.exo-panel-body.exo-drawn { touch-action: pan-y; }
+.exo-panel-foot {
+  margin-top: 6px;
+  min-height: 1.3em;
+  font-size: var(--exo-size-smaller);
+  line-height: 1.3;
+  color: var(--exo-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- States (rule 3) ---------------------------------------------------------------------- */
+.exo-placeholder {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--exo-radius);
+  background: var(--exo-placeholder);
+  opacity: 0.5;
+}
+.exo-message {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  font-size: var(--exo-size-small);
+  color: var(--exo-text-muted);
+  overflow-wrap: anywhere;
+}
+.exo-message-error { color: var(--exo-text); align-items: flex-start; }
+.exo-message-error::before {
+  content: "Error: ";
+  color: var(--exo-text-error);
+  font-weight: var(--exo-weight-strong);
+  white-space: pre;
+}
+
+/* ---- Values (rules 18-20) ----------------------------------------------------------------- */
+.exo-values { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.exo-values-tiles { display: flex; gap: 28px; overflow-x: auto; overflow-y: hidden; }
+.exo-value { flex: 0 0 auto; min-width: 5em; }
+.exo-value-number { line-height: 1.1; white-space: nowrap; }
+.exo-value-figure { font-size: 1.9em; font-weight: var(--exo-weight-strong); color: var(--exo-text); }
+.exo-value-figure.exo-missing { color: var(--exo-text-faint); }
+.exo-value-unit { margin-left: 0.3em; font-size: var(--exo-size-small); color: var(--exo-text-muted); }
+.exo-value-label { margin-top: 2px; font-size: var(--exo-size-small); color: var(--exo-text-muted); }
+.exo-goal { max-width: 28em; }
+.exo-goal-bar { position: relative; height: 8px; border-radius: 4px; background: var(--exo-track); }
+.exo-goal-fill { position: absolute; left: 0; top: 0; bottom: 0; max-width: 100%; border-radius: 4px; background: var(--exo-accent); }
+.exo-goal-tick {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--exo-text);
+}
+.exo-goal-text { margin-top: 5px; font-size: var(--exo-size-small); color: var(--exo-text-muted); }
+
+/* ---- Table (rule 26): the theme styles the table; we only make it fit the body -------------- */
+.exo-table-wrap { height: 100%; overflow: auto; -webkit-overflow-scrolling: touch; }
+.exo-panel .exo-table { margin: 0; width: 100%; font-size: var(--exo-size-small); }
+.exo-panel .exo-table th { position: sticky; top: 0; background: var(--exo-background); text-align: left; }
+.exo-panel .exo-table .exo-num { text-align: right; font-variant-numeric: tabular-nums; }
+.exo-panel .exo-table td.exo-missing { color: var(--exo-text-faint); }
+
+/* ---- Motion (rule 17): none ---------------------------------------------------------------- */
+.exo-panel, .exo-panel * { transition: none; animation: none; }

@@ -1,0 +1,19 @@
+{
+  "name": "@exoglia/plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@exoglia/core": "workspace:*",
+    "sql.js": "1.17.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "happy-dom": "21.0.4",
+    "obsidian": "1.14.4"
+  }
+}

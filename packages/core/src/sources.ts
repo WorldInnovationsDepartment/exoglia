@@ -49,22 +49,43 @@ export function readerNotice(p: Pick<Problem, "code" | "message">): string {
   return READ_ANYWAY_CODES.has(p.code) ? p.message : `${p.message} (line skipped)`;
 }
 
-/** Parses, resolves and merges the metrics files. Files are taken in path order. Never throws on bad content. */
-export function loadMetrics(src: MetricsSources): LoadedMetrics {
+/** One event or registry file, parsed: its valid records and its reader problems (in report order). */
+export type ParsedSourceFile<T> = { path: string; records: Located<T>[]; problems: Problem[] };
+
+/**
+ * Parses one event or registry file. The result depends only on the file's path and contents, so a
+ * caller (the Obsidian plugin) may keep it while the file is unchanged and hand it to
+ * `assembleMetrics` again.
+ */
+export function parseSourceFile(kind: "events", f: SourceFile): ParsedSourceFile<LogRecord>;
+export function parseSourceFile(kind: "registry", f: SourceFile): ParsedSourceFile<RegistryRecord>;
+export function parseSourceFile(kind: "events" | "registry", f: SourceFile): ParsedSourceFile<LogRecord> | ParsedSourceFile<RegistryRecord> {
+  const problems: Problem[] = [];
+  if (f.utf8Valid === false) problems.push({ severity: "error", code: "invalid-utf8", message: `${f.path}: not valid UTF-8`, file: f.path });
+  if (kind === "events") {
+    const r = parseEventFile(f.text, f.path);
+    return { path: f.path, records: r.records, problems: [...problems, ...r.problems] };
+  }
+  const r = parseRegistryFile(f.text, f.path);
+  return { path: f.path, records: r.records, problems: [...problems, ...r.problems] };
+}
+
+/** Resolves and merges already parsed files (see `parseSourceFile`). Files are taken in path order. */
+export function assembleMetrics(src: {
+  events: readonly ParsedSourceFile<LogRecord>[];
+  registry: readonly ParsedSourceFile<RegistryRecord>[];
+  notes: readonly { path: string; text: string }[];
+}): LoadedMetrics {
   const problems: Problem[] = [];
   const eventRecords: Located<LogRecord>[] = [];
   for (const f of [...src.events].sort(byPath)) {
-    if (f.utf8Valid === false) problems.push({ severity: "error", code: "invalid-utf8", message: `${f.path}: not valid UTF-8`, file: f.path });
-    const r = parseEventFile(f.text, f.path);
-    eventRecords.push(...r.records);
-    problems.push(...r.problems);
+    eventRecords.push(...f.records);
+    problems.push(...f.problems);
   }
   const registryRecords: Located<RegistryRecord>[] = [];
   for (const f of [...src.registry].sort(byPath)) {
-    if (f.utf8Valid === false) problems.push({ severity: "error", code: "invalid-utf8", message: `${f.path}: not valid UTF-8`, file: f.path });
-    const r = parseRegistryFile(f.text, f.path);
-    registryRecords.push(...r.records);
-    problems.push(...r.problems);
+    registryRecords.push(...f.records);
+    problems.push(...f.problems);
   }
   let dataAsOf: string | null = null;
   for (const { record } of [...eventRecords, ...registryRecords])
@@ -77,6 +98,15 @@ export function loadMetrics(src: MetricsSources): LoadedMetrics {
     registry: buildRegistry({ notes: [...src.notes].sort(byPath), records: registryRecords }),
     dataAsOf,
   };
+}
+
+/** Parses, resolves and merges the metrics files. Files are taken in path order. Never throws on bad content. */
+export function loadMetrics(src: MetricsSources): LoadedMetrics {
+  return assembleMetrics({
+    events: src.events.map((f) => parseSourceFile("events", f)),
+    registry: src.registry.map((f) => parseSourceFile("registry", f)),
+    notes: src.notes,
+  });
 }
 
 /** The view data of loaded metrics (what `buildDatabase` takes). */

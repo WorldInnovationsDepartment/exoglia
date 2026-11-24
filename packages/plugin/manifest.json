@@ -1,0 +1,9 @@
+{
+  "id": "exo-dashboards",
+  "name": "Exo dashboards",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Renders exo code blocks as read-only dashboard panels over the Metrics event log.",
+  "author": "exoglia",
+  "isDesktopOnly": false
+}
