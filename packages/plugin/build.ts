@@ -15,8 +15,9 @@
 // (iOS plugins are three files; there is nothing to fetch). The build fails when the bundle
 // requires anything but `obsidian` or references Node.
 
-import { build } from "esbuild";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { build, type Plugin } from "esbuild";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -56,12 +57,30 @@ export function bundleProblems(code: string): string[] {
   return problems;
 }
 
+/** Which chart renderers a build carries (the size comparison of change try-svg-chart-renderer). */
+export type RendererSet = "both" | "echarts" | "svg";
+
+/** Replaces the left-out renderer's module with `export const <name> = null` (main.ts skips null). */
+function withoutRenderer(set: RendererSet): Plugin[] {
+  if (set === "both") return [];
+  const [file, name] = set === "echarts" ? ["svg-renderer.ts", "svgRenderer"] : ["echarts-renderer.ts", "echartsRenderer"];
+  return [
+    {
+      name: `without-${file}`,
+      setup(b) {
+        b.onLoad({ filter: new RegExp(`[\\\\/]src[\\\\/]${file.replace(".", "\\.")}$`) }, () => ({ contents: `export const ${name} = null;`, loader: "ts" }));
+      },
+    },
+  ];
+}
+
 /** Bundles main.js into `outDir` and copies manifest.json and styles.css next to it. */
-export async function buildPlugin(outDir: string = RELEASE_DIR): Promise<BuildResult> {
+export async function buildPlugin(outDir: string = RELEASE_DIR, renderers: RendererSet = "both"): Promise<BuildResult> {
   generateWasmModule();
   mkdirSync(outDir, { recursive: true });
   const mainJs = join(outDir, "main.js");
   await build({
+    plugins: withoutRenderer(renderers),
     entryPoints: [join(PLUGIN_DIR, "src", "main.ts")],
     outfile: mainJs,
     bundle: true,
@@ -110,6 +129,83 @@ export function writeTestVault(pluginDir: string, vault: string = TEST_VAULT_DIR
   for (const f of readdirSync(TEST_VAULT_NOTES)) if (f.endsWith(".md")) copyFileSync(join(TEST_VAULT_NOTES, f), join(vault, f));
 }
 
+/** main.js raw and gzipped with ECharts only, the SVG renderer only, and both (the release build). */
+export async function bundleSizes(): Promise<Record<RendererSet, { bytes: number; gzipBytes: number }>> {
+  const out = {} as Record<RendererSet, { bytes: number; gzipBytes: number }>;
+  for (const set of ["echarts", "svg", "both"] as const) {
+    const dir = mkdtempSync(join(tmpdir(), `exo-size-${set}-`));
+    try {
+      const r = await buildPlugin(dir, set);
+      out[set] = { bytes: r.bytes, gzipBytes: r.gzipBytes };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  return out;
+}
+
+/** Non-blank lines of `text`. */
+function sloc(text: string): number {
+  return text.split("\n").filter((l) => l.trim() !== "").length;
+}
+
+/** The lines of `file` from the line starting with `start` up to (not including) the next one starting with `end`. */
+function slice(file: string, start: string, end: RegExp): string {
+  const lines = readFileSync(file, "utf8").split("\n");
+  const i = lines.findIndex((l) => l.startsWith(start));
+  if (i < 0) throw new Error(`${file}: no line starting with ${start}`);
+  let j = lines.findIndex((l, k) => k > i && end.test(l));
+  if (j < 0) j = lines.length;
+  return lines.slice(i, j).join("\n");
+}
+
+export type CodeSize = { code: number; tests: number };
+
+/**
+ * Non-blank lines owned by each renderer. ECharts: its renderer, the palette and colour
+ * normalisation, and the option builders in chart-option.ts; its tests: option building, colour
+ * normalisation and the happy-dom and headless drawn-panel tests. SVG: its renderer, geometry and
+ * its section of styles.css; its tests: the three svg test files. Shared by both: the series model,
+ * layout, marks, readouts (chart-option.ts), chart-math.ts, interaction.ts, renderers.ts.
+ */
+export function codeSizes(): { echarts: CodeSize; svg: CodeSize; shared: number } {
+  const src = (f: string) => join(PLUGIN_DIR, "src", f);
+  const test = (f: string) => join(PLUGIN_DIR, "test", f);
+  const read = (f: string) => readFileSync(f, "utf8");
+  const option = slice(src("chart-option.ts"), "// ---- Option", /^\/\/ ---- Pie/);
+  const pieOption = slice(src("chart-option.ts"), "export function pieOption", /^\/\*\* A share as/);
+  const echartsCode = sloc(read(src("echarts-renderer.ts"))) + sloc(read(src("theme.ts"))) + sloc(read(src("colour.ts"))) + sloc(option) + sloc(pieOption);
+  const describeBlock = (file: string, name: string) => slice(file, `describe("${name}"`, /^(describe\(|\/\/ ---- )/);
+  const echartsTests =
+    sloc(describeBlock(test("charts.test.ts"), "colour normalisation")) +
+    sloc(describeBlock(test("charts.test.ts"), "option building (rules 10-17)")) +
+    sloc(describeBlock(test("charts.test.ts"), "ECharts renderer (happy-dom)")) +
+    sloc(describeBlock(test("headless.test.ts"), "drawn panels (task 4.3)"));
+  const css = read(join(PLUGIN_DIR, "styles.css"));
+  const svgCss = css.slice(css.indexOf("/* ---- The hand-written SVG renderer"), css.indexOf("/* ---- Motion"));
+  const svgCode = sloc(read(src("svg-renderer.ts"))) + sloc(read(src("svg-geometry.ts"))) + sloc(svgCss);
+  const svgTests = ["svg-geometry.test.ts", "svg-renderer.test.ts", "svg.headless.test.ts"].reduce((a, f) => a + sloc(read(test(f))), 0);
+  const whole = sloc(read(src("chart-option.ts")));
+  const shared = whole - sloc(option) - sloc(pieOption) + ["chart-math.ts", "interaction.ts", "renderers.ts"].reduce((a, f) => a + sloc(read(src(f))), 0);
+  return { echarts: { code: echartsCode, tests: echartsTests }, svg: { code: svgCode, tests: svgTests }, shared };
+}
+
+/** The numbers of the comparison (design decision 6, rows "Size" and "Code owned"), as printed by the build. */
+export function comparisonReport(sizes: Record<RendererSet, { bytes: number; gzipBytes: number }>, code: ReturnType<typeof codeSizes>): string {
+  const kb = (n: number): string => `${(n / 1024).toFixed(1)} KB`;
+  const row = (label: string, s: { bytes: number; gzipBytes: number }) => `  ${label.padEnd(13)} ${String(s.bytes).padStart(9)} bytes (${kb(s.bytes)}), gzip ${String(s.gzipBytes).padStart(8)} bytes (${kb(s.gzipBytes)})`;
+  return [
+    "renderer comparison: main.js",
+    row("ECharts only", sizes.echarts),
+    row("SVG only", sizes.svg),
+    row("both", sizes.both),
+    "renderer comparison: non-blank lines owned",
+    `  ECharts       code ${code.echarts.code}, tests ${code.echarts.tests}`,
+    `  SVG           code ${code.svg.code}, tests ${code.svg.tests}`,
+    `  shared        code ${code.shared} (series model, layout, marks, readouts, ticks, selection, registry)`,
+  ].join("\n");
+}
+
 if (import.meta.main) {
   const r = await buildPlugin(RELEASE_DIR);
   writeTestVault(RELEASE_DIR, TEST_VAULT_DIR);
@@ -117,4 +213,5 @@ if (import.meta.main) {
   console.log(`main.js ${r.bytes} bytes (${mb(r.bytes)}), gzip ${r.gzipBytes} bytes (${mb(r.gzipBytes)})`);
   console.log(`release: ${RELEASE_DIR}/{main.js,manifest.json,styles.css}`);
   console.log(`test vault: ${TEST_VAULT_DIR} (open it as a vault in Obsidian)`);
+  console.log(comparisonReport(await bundleSizes(), codeSizes()));
 }
