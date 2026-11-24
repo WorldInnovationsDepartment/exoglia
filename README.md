@@ -216,16 +216,6 @@ How it behaves:
     empty outlined cell, today outlined, and a legend that names the steps ("1-3, 4-5, 6-7, 8-9").
     It shows 26 weeks on a phone-width panel and more as the width allows, up to 53, without
     shrinking the cells to fit a year. Its colours are CSS variables, so a theme change needs no work.
-  - The same three types can also be drawn by a hand-written SVG renderer (`src/svg-renderer.ts`,
-    geometry in `src/svg-geometry.ts`; OpenSpec change `try-svg-chart-renderer`, an experiment). It
-    reads the same series model, layout, goal, current period and readouts as the ECharts renderer
-    and styles every mark through classes mapped to the `--exo-*` tokens, so a theme switch needs no
-    redraw. The setting "Chart renderer" (`echarts`, the default, or `svg`) picks the renderer for
-    the vault, and a block's optional `renderer: svg` or `renderer: echarts` overrides it for that
-    panel (an unknown name is an error in the panel; `exo panel` ignores the field). A pie whose
-    labels do not fit beside the ring is drawn as a stacked bar. The test vault's
-    `Renderer comparison.md` draws each chart once per renderer, and `bun run release:plugin`
-    prints `main.js` sizes with ECharts only, SVG only and both, and the lines each renderer owns.
   - Selection (`src/interaction.ts`): there is no floating tooltip. Hovering, tapping or dragging
     sideways across a chart (vertical swipes scroll the note: `touch-action: pan-y`) selects the
     nearest period, slice or day, and its value replaces the footer line ("Nov 16-22: 240 min, goal
