@@ -1,0 +1,9 @@
+{
+  "id": "exo-spike",
+  "name": "Exo spike (iOS sql.js test)",
+  "version": "0.0.1",
+  "minAppVersion": "1.4.0",
+  "description": "Throwaway feasibility test: sql.js (wasm) + ECharts on iOS. Delete after the test.",
+  "author": "exoglia",
+  "isDesktopOnly": false
+}

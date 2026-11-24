@@ -1,0 +1,21 @@
+{
+  "name": "exo-spike-ios-sqljs",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "verify": "bun run verify.ts"
+  },
+  "dependencies": {
+    "echarts": "6.1.0",
+    "sql.js": "1.17.0"
+  },
+  "devDependencies": {
+    "@types/sql.js": "^1.16.0",
+    "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
+    "obsidian": "^1.14.4",
+    "typescript": "^7.0.2"
+  }
+}
