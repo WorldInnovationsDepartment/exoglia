@@ -17,6 +17,7 @@ sample vault in `fixtures/vault/`, so the commands and the output shown are what
 - [Repository layout](#repository-layout)
 - [Install on a clone](#install-on-a-clone)
 - [Release](#release)
+- [Obsidian plugin](#obsidian-plugin)
 - [Vault layout](#vault-layout)
 - [Records](#records)
 - [Metric notes](#metric-notes)
@@ -36,6 +37,8 @@ packages/core/     @exoglia/core: format, reader, resolver, registry, sql.js vie
                    Pure TypeScript. No fs, no git, no process, no Bun or Node APIs, because the
                    Obsidian plugin (iOS web view) reuses it. Inputs are strings and bytes.
 packages/cli/      @exoglia/cli: the `exo` program. Bun-only: files, git, lock, arguments.
+packages/plugin/   @exoglia/plugin: the Obsidian plugin exo-dashboards (macOS and the iPhone app),
+                   which renders `exo` blocks as panels through core's runPanel.
 skills/metrics/    The agent skill (SKILL.md) released into the vault; Hive takes it as a submodule.
 scripts/           release.ts (bundle and copy into the vault), make-fixtures.ts (sample vault),
                    wetware-export.sql (the query behind the Wetware export file).
@@ -130,6 +133,73 @@ fails.
 Make releases deliberately: git keeps every version of the bundle, so each release adds about 1.5 MB
 to the vault's history. The vault's pre-commit hook runs `Metrics/tools/exo.js`, so a clone
 cannot commit event or registry files until it has pulled a vault that contains a released bundle.
+
+## Obsidian plugin
+
+`packages/plugin` is the private Obsidian plugin `exo-dashboards` (OpenSpec change
+`add-metrics-dashboards`). It renders every fenced `exo` block in a note as a panel, on macOS and
+in the iPhone app (a web view without Node or Electron). Panels are read-only: the plugin never
+writes a file.
+
+```sh
+bun run release:plugin
+```
+
+builds the plugin with esbuild (one CommonJS `main.js`, `obsidian` external, the sql.js wasm
+inlined as base64) and writes
+
+- `dist/exo-dashboards/main.js`, `manifest.json` and `styles.css`: the three files to install. Copy
+  them into `<vault>/.obsidian/plugins/exo-dashboards/` by hand (or install with BRAT from this
+  repository) and enable the plugin. The script never writes into a vault.
+- `dist/exo-test-vault/`: a vault to open in Obsidian ("Open folder as vault") for trying the plugin
+  without touching a real vault: the plugin in `.obsidian/plugins/exo-dashboards/`, listed in
+  `.obsidian/community-plugins.json` (other entries there are kept), `Metrics/` copied from
+  `fixtures/vault/Metrics/` (synthetic events and registry, the six metric notes, the dashboards
+  in `Metrics/dashboards/`), and the notes in `packages/plugin/test-vault/`: `Start here.md`,
+  `No panels.md` (opening it must not start the SQL engine) and `Panel states.md` (full, empty,
+  error and truncated panels). A rebuild replaces `Metrics/` and those notes and leaves Obsidian's
+  own settings in `.obsidian/` alone.
+
+The build fails when `main.js` requires anything but `obsidian`, mentions Node or Electron, or is
+larger than 2.5 MB (it is about 1.1 MB, 0.5 MB gzipped). `packages/plugin/src/generated/` is
+git-ignored.
+
+How it behaves:
+
+- **Same rows as `exo panel`.** The plugin reads `Metrics/events/<YYYY-MM>/<writer>.jsonl`,
+  `Metrics/registry/<writer>.jsonl` and `Metrics/*.md` through `app.vault.adapter` (the same files
+  `exo` reads), builds one shared database with core's views and runs each block with core's
+  `runPanel`, binding the note's properties as read by core's front matter parser. "Today" is the
+  device's time zone (`panelToday`); `exo panel` uses `exo.tz` or the system zone, so the two agree
+  when those are the same zone. There is no setting for it.
+- **Lazy engine.** Loading the plugin registers handlers only. The wasm is compiled on the first
+  panel render; a note without panels never starts it. If the engine fails to start, every panel
+  says so and the note renders; the next refresh tries again. In the developer console,
+  `app.plugins.plugins["exo-dashboards"].debug.engineInits()` counts the starts.
+- **Caching.** Each event and registry file's parsed records and each metric note's text are kept
+  by the file's modification time and size; the database is rebuilt only when some file's mtime or
+  size changed, re-reading only those files. Results are kept by (data version, today, the note's
+  properties, block text), so Live Preview re-creating a block paints the last result at once.
+- **Refresh.** Open panels re-run on a vault `modify`, `create`, `delete` or `rename` under
+  `Metrics/events/` or `Metrics/registry/`, when the app becomes visible again, when a note is
+  opened, and on a 30-second mtime/size poll that runs only while a panel is on screen (iCloud
+  changes raise no vault event). A refresh keeps the old content until the new result is ready.
+- **The panel.** A title on the left, the body (its height fixed per type before the query runs),
+  and one footer line: "Data as of <local time>" and any notice (a skipped malformed line with
+  its file and line number, truncation at 5,000 rows). States: loading, empty ("No data in this
+  range: Nov 1-30"), error (the message `exo panel` prints, inside that panel only) and full.
+  Colours and fonts come from Obsidian's CSS variables through the `--exo-*` tokens at the top of
+  `packages/plugin/styles.css`.
+- **Panel types.** `values` (one number per tile; with a goal a bar with a target tick and
+  "180 of 210, 30 remaining") and `table` (a native table) are DOM. `timeseries`, `bar`, `pie` and
+  `heatmap` are drawn by a renderer registered through the `ChartRenderer` interface in
+  `packages/plugin/src/renderers.ts`; until one is registered they show their rows as a table with
+  the note "Chart not drawn yet; showing the rows".
+
+Tests: `packages/plugin/test/unit.test.ts` (no Obsidian) and `headless.test.ts`, which builds
+`main.js`, loads it against a fake of the Obsidian API with happy-dom, renders the fixture
+dashboards and compares every panel's rows with `exo panel --json` on the same files. Neither can
+show real layout, theme colours or the iPhone; those are checked by hand in the test vault.
 
 ## Vault layout
 
@@ -1137,7 +1207,7 @@ ok: 0 errors, 0 warnings, 5 files checked
 | `undeclared-metric` | an event, supersede or registry record names a metric that no valid note declares |
 | `icloud-conflict-copy` | a file or folder name under `events/` or `registry/` contains a space (`mac 2.jsonl`) |
 | `icloud-placeholder` | a `.<name>.icloud` placeholder under `events/` or `registry/` |
-| `unexpected-file` | anything else under `events/` and `registry/` that is not `<YYYY-MM>/<writer>.jsonl` or `<writer>.jsonl` (a stray file or folder, a bad month or writer name, nesting too deep); `.gitkeep` is allowed |
+| `unexpected-file` | anything else under `events/` and `registry/` that is not `<YYYY-MM>/<writer>.jsonl` or `<writer>.jsonl` (a stray file or folder, a bad month or writer name, nesting too deep); `.gitkeep` is allowed, and Finder's `.DS_Store` is skipped in the working tree (a staged one is still refused, so ignore `.DS_Store` in git) |
 | `bad-front-matter`, `unclosed-front-matter`, `bad-value-type`, `bad-agg`, `bad-unit`, `bad-type`, `bad-goal`, `bad-entity`, `bad-metric` | an invalid metric note (a top-level `Metrics/*.md` whose front matter cannot be read is an error even when it is not a metric note) |
 | `crlf-line-ending` | a line ends with a carriage return (both modes) |
 | `file-deleted` | `--staged` only: the commit deletes a valid event or registry file. Deleting an invalid path such as a conflict copy is allowed |

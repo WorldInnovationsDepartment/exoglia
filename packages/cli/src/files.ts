@@ -6,7 +6,8 @@
 //   notes      Metrics/*.md (top level only; subfolders are ignored)
 //   unexpected every other path under Metrics/events and Metrics/registry: wrong names,
 //              names with spaces (iCloud conflict copies), .icloud placeholders, wrong
-//              extensions, stray directories, symlinks. `.gitkeep` is not unexpected.
+//              extensions, stray directories, symlinks. `.gitkeep` is not unexpected, and Finder's
+//              `.DS_Store` is skipped.
 
 import { readdirSync, readFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +57,8 @@ export interface MetricsFiles {
 
 function list(abs: string): Dirent[] {
   try {
-    return readdirSync(abs, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    // `.DS_Store` is written by Finder into any folder a person opens; it is never a metrics file.
+    return readdirSync(abs, { withFileTypes: true }).filter((d) => !(d.name === ".DS_Store" && d.isFile())).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR") return [];
     throw e;

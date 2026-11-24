@@ -179,6 +179,16 @@ describe("exo check (full mode)", () => {
     expect(errs.map((e) => `${e.file}:${e.code}`)).toEqual(["Metrics/events/2026-11/notes.txt:unexpected-file", "Metrics/registry/mac 2.jsonl:icloud-conflict-copy"]);
   });
 
+  test("Finder's .DS_Store in the working tree is skipped; a staged one is still refused", async () => {
+    const v = makeVault();
+    v.write("Metrics/.DS_Store", "x");
+    v.write("Metrics/events/.DS_Store", "x");
+    v.write("Metrics/events/2026-11/.DS_Store", "x");
+    v.write("Metrics/registry/.DS_Store", "x");
+    expect(failing(await v.exo(["check", "--json"]))).toEqual([]);
+    expect(classifyPath("Metrics/events/.DS_Store").kind).toBe("unexpected");
+  });
+
   test("a file under a directory that is not YYYY-MM", async () => {
     const rel = "Metrics/events/2026-13/mac.jsonl";
     const errs = await errorsOf(makeVault(), rel, jsonl(ev(1)));
