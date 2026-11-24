@@ -198,8 +198,10 @@ How it behaves:
   - `bar`, `timeseries` and `pie` by ECharts 6 (`src/echarts-renderer.ts`; the option is built in
     `src/chart-option.ts`): SVG, only line, bar, pie, grid, mark line and legend, no tooltip, no
     dataZoom, no animation. Bars start at zero; at most five round y ticks with no unit; x ticks
-    read "Nov 16", never `2026-W47`, a few of them and never rotated. A period with no row is a gap
-    (missing weeks, days or months are filled in), a zero is a 2 px stub. The current, incomplete
+    read "Nov 16", never `2026-W47`, a few of them and never rotated. A week or month with no row
+    is a gap in bars and lines (missing periods are filled in); a daily line instead joins
+    consecutive measurements across days without one and puts a small dot on each measurement, and
+    a missing day still reads "no data" when selected. A zero is a 2 px stub. The current, incomplete
     period is lighter (a bar at 45 % opacity, the last segment of a line). A goal is one 1 px line
     labelled "Goal 210"; with one series, bars that meet it take the accent and the others the
     neutral. Several lines get direct end labels when they fit and a legend otherwise; at most five

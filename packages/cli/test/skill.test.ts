@@ -4,8 +4,8 @@
 // test runs the edited one.
 //
 // How the skill is read
-// - Sections are the `### N. title` examples and `## Ready queries`. Every ```sh fence in them is a
-//   script. `cd ~/knowledge_base && bun Metrics/tools/exo.js` and a bare `exo` both mean the CLI
+// - Sections are the `### N. title` examples, `## Dashboard panels` and `## Ready queries`. Every
+//   ```sh fence in them is a script. `cd ~/knowledge_base && bun Metrics/tools/exo.js` and a bare `exo` both mean the CLI
 //   from source on the throwaway vault. Run with `set -e`, so any failing command fails the example.
 // - A ```text fence right after a ```sh fence is the output the skill says the agent will see. It is
 //   compared exactly after two normalisations: ULIDs become `<id>`, and the last line the tests
@@ -292,6 +292,51 @@ const SCENARIOS: Record<string, Scenario> = {
       const s = await v.exo(["--json", "status"]);
       const goals = (s.json as { goals: { metric: string; current: number; target: number; remaining: number }[] }).goals;
       expect(goals.find((g) => g.metric === "sport.boxing")).toMatchObject({ current: 90, target: 210, remaining: 120 });
+    },
+  },
+  "Dashboard panels": {
+    // The skill's commands run `exo panel` on a Sport dashboard by title and by number, and the
+    // default-panel filler in dry-run mode. The dashboard holds the skill's own example panel (read
+    // from the skill, so an edit there is tested), with the properties it binds.
+    async setup(v) {
+      await logged(v, boxing(60, "2026-11-16"));
+      await logged(v, boxing(90, "2026-11-23"));
+      const example = /^````\n```exo\n([\s\S]*?)\n```\n````$/m.exec(SKILL.slice(SKILL.indexOf("## Dashboard panels")))?.[1];
+      expect(example, "the example panel in ## Dashboard panels").toBeDefined();
+      const fence = (body: string) => `\`\`\`exo\n${body}\n\`\`\`\n`;
+      v.write(
+        "Metrics/dashboards/Sport.md",
+        [
+          "---",
+          'title: "Sport"',
+          "type: knowledge",
+          "ai_page: true",
+          "metric: sport.boxing",
+          "goal_week: 210",
+          "---",
+          "",
+          "# Sport",
+          "",
+          fence(example!),
+          fence("type: values\ntitle: Boxing this week\ngoal: goal_week\nunit: min\nsql: |\n  select coalesce(sum(value), 0) as minutes\n  from events\n  where metric = :metric and week = strftime('%G-W%V', :today)"),
+          fence("type: heatmap\ntitle: Boxing days\nrange: 1y\nsql: |\n  select date, sum(value) as minutes\n  from events\n  where metric = :metric and date between :from and :to\n  group by date order by date"),
+        ].join("\n"),
+      );
+      v.git(["add", "-A"]);
+      v.git(["commit", "-q", "-m", "dashboard"]);
+    },
+    async verify(v) {
+      const byTitle = await v.exo(["--json", "panel", "Metrics/dashboards/Sport.md#Boxing per week"]);
+      expect(byTitle.code, byTitle.stderr).toBe(0);
+      const p = byTitle.json as { status: string; rows: Record<string, unknown>[]; params: Record<string, unknown> };
+      expect(p.status).toBe("ok");
+      expect(p.rows).toEqual([{ week: "2026-W47", minutes: 60 }, { week: "2026-W48", minutes: 90 }]);
+      expect(p.params).toMatchObject({ goal: 210, from: "2026-09-07", to: "2026-11-23" }); // goal_week read from the note
+      const third = await v.exo(["--json", "panel", "Metrics/dashboards/Sport.md#3"]);
+      expect((third.json as { status: string; chart: { kind: string } }).status).toBe("ok");
+      expect((third.json as { chart: { kind: string } }).chart.kind).toBe("heatmap");
+      // --dry-run wrote nothing.
+      expect(v.git(["status", "--porcelain"]).trim()).toBe("");
     },
   },
   queries: {

@@ -50,6 +50,11 @@ export type SeriesModel = {
   unit: string | null;
   title: string | null;
   hasPeriod: boolean;
+  /**
+   * Daily lines join consecutive measurements across days without one (weigh-ins are not daily),
+   * with a dot on every real measurement; weekly and monthly lines and all bars keep their gaps.
+   */
+  connect: boolean;
 };
 
 /** Gaps filled in, at most five series (the ones with the most data, in their original order). */
@@ -83,6 +88,7 @@ export function prepareSeries(chart: SeriesChart, o: ChartOptions): SeriesModel 
     unit: o.unit ?? chart.unit,
     title: o.title,
     hasPeriod: o.period !== null && filled.labels.every((l) => typeof l === "string"),
+    connect: chart.type === "timeseries" && o.period === "day",
   };
 }
 
@@ -357,21 +363,24 @@ function lineSeries(m: SeriesModel, l: SeriesLayout, p: Palette, selected: numbe
   m.series.forEach((s, si) => {
     const colour = seriesColour(m, p, si);
     const values = s.values;
-    // Rule 13: the segment into the current period is drawn lighter, as its own series.
-    const ghost = m.current === n - 1 && n >= 2 && values[n - 1] !== null && values[n - 2] !== null;
+    // Rule 13: the segment into the current period is drawn lighter, as its own series. It starts
+    // at the previous point (the previous measurement when a daily line joins across missing days).
+    let prev = n - 2;
+    if (m.connect) while (prev >= 0 && values[prev] === null) prev--;
+    const ghost = m.current === n - 1 && n >= 2 && prev >= 0 && values[n - 1] !== null && values[prev] !== null;
     const last = lastIndex(values);
     const dot = (i: number, v: number, inGhost: boolean): Obj => {
       const isolated = (i === 0 || values[i - 1] === null) && (i === n - 1 || values[i + 1] === null);
       const isSel = selected === i;
       const isEnd = i === last;
       const item: Obj = { value: v };
-      if (isSel || isEnd || isolated) {
+      if (isSel || isEnd || isolated || m.connect) {
         item.symbol = "circle";
-        item.symbolSize = isSel ? 9 : isolated && !isEnd ? 5 : 7;
+        item.symbolSize = isSel ? 9 : isEnd ? 7 : m.connect ? 4 : 5;
         item.itemStyle = {
           color: i === m.current ? p.background : colour,
           borderColor: i === m.current ? colour : p.background,
-          borderWidth: 2,
+          borderWidth: m.connect && !isSel && !isEnd ? 1 : 2,
           opacity: 1,
         };
       }
@@ -388,7 +397,7 @@ function lineSeries(m: SeriesModel, l: SeriesLayout, p: Palette, selected: numbe
       symbol: "none",
       showSymbol: true,
       showAllSymbol: true,
-      connectNulls: false,
+      connectNulls: m.connect,
       emphasis: { disabled: true },
       lineStyle: { color: colour, width: 2, cap: "round", join: "round" },
       itemStyle: { color: colour },
@@ -403,7 +412,7 @@ function lineSeries(m: SeriesModel, l: SeriesLayout, p: Palette, selected: numbe
         ...base,
         id: `s${si}-current`,
         lineStyle: { ...base.lineStyle, opacity: CURRENT_OPACITY },
-        data: values.map((v, i) => (i < n - 2 || v === null ? "-" : i === n - 2 ? { value: v, symbol: "none" } : dot(i, v, true))),
+        data: values.map((v, i) => (i < prev || v === null || (i > prev && i < n - 1) ? "-" : i === prev ? { value: v, symbol: "none" } : dot(i, v, true))),
       });
     }
   });
@@ -454,16 +463,21 @@ export function pieOption(slices: Slice[], l: PieLayout, p: Palette, selected: n
         selectedOffset: 6,
         emphasis: { disabled: true },
         itemStyle: { borderColor: p.background, borderWidth: 2 },
+        // Labels sit outside the pie at the ends of their leader lines, pushed apart vertically
+        // when they would collide, so none covers a slice or another label.
         label: {
           show: true,
+          position: "outer",
+          alignTo: "labelLine",
+          edgeDistance: 6,
+          bleedMargin: 4,
           color: p.muted,
           formatter: (x: { name: string; value: number }) => `${x.name}\n${percent(x.value, total)}`,
           width: labelWidth,
           overflow: "truncate",
           lineHeight: Math.round(p.fontSize * 1.25),
         },
-        labelLine: { show: true, length: 6, length2: 6, lineStyle: { color: p.faint, width: 1 } },
-        labelLayout: { hideOverlap: true },
+        labelLine: { show: true, length: 10, length2: 8, minTurnAngle: 90, lineStyle: { color: p.faint, width: 1 } },
         data: slices.map((x, i) => ({
           name: x.name,
           value: x.value,

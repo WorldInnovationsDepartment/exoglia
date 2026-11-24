@@ -356,6 +356,26 @@ describe("option building (rules 10-17)", () => {
     expect(main.every((s: any) => s.lineStyle.width === 2)).toBe(true);
   });
 
+  test("a daily line joins measurements across missing days, with a dot on each; the readout still says no data", () => {
+    const c = series("timeseries", ["date", "kg"], [["2026-11-18", 82.6], ["2026-11-21", 82.1], ["2026-11-22", 82.0], ["2026-11-24", 81.8]], null, "kg");
+    const m = prepareSeries(c, options({ type: "timeseries", period: "day", from: "2026-11-18", currentLabel: TODAY, unit: "kg" }));
+    expect(m.connect).toBe(true);
+    expect(m.labels.length).toBe(7); // Nov 18..24, the missing days filled as nulls
+    const opt = seriesOption(m, layoutSeries(m, size, 12, kit("day")), P, null, kit("day")) as any;
+    const [main, ghost] = opt.series;
+    expect(main.connectNulls).toBe(true);
+    const real = main.data.filter((d: any) => d !== "-");
+    expect(real.length).toBe(3); // the current day is drawn by the lighter segment
+    expect(real.every((d: any) => d.symbol === "circle")).toBe(true);
+    expect(ghost.id).toBe("s0-current");
+    expect(ghost.data.map((d: any) => (d === "-" ? "-" : d.value))).toEqual(["-", "-", "-", "-", 82.0, "-", 81.8]); // from Nov 22 across Nov 23
+    expect(seriesReadout(m, 1, kit("day"))).toBe("Thu Nov 19: no data");
+    // Weekly lines keep their gaps.
+    const w = prepareSeries(series("timeseries", ["week", "kg"], [["2026-W46", 1], ["2026-W48", 2]], null, "kg"), options({ type: "timeseries", from: "2026-11-09" }));
+    expect(w.connect).toBe(false);
+    expect((seriesOption(w, layoutSeries(w, size, 12, kit()), P, null, kit()) as any).series[0].connectNulls).toBe(false);
+  });
+
   test("more than five series: five drawn (the fullest), the label says so; crowded end labels fall back to a legend", () => {
     const rows: unknown[][] = [];
     for (let w = 40; w <= 47; w++) for (let s = 0; s < 7; s++) if (s < 5 || w % 2 === 0) rows.push([`2026-W${w}`, `ex${s}`, s < 3 ? 100 : 100 + s * 20]);
