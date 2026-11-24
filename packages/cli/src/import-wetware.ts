@@ -28,7 +28,7 @@ import {
   normalizeInstant,
   normalizeMeasurement,
   proposeMetric,
-  renderMetricNote,
+  renderNewMetricNote,
   fold,
   validateEntity,
   type CaptureRecord,
@@ -797,7 +797,7 @@ export function planImport(input: PlanInput): ImportResult<ImportPlan> {
   }
 
   // 8. Notes to create.
-  const notes = [...created.values()].map((def) => ({ path: def.path, text: renderMetricNote(def, input.today) }));
+  const notes = [...created.values()].map((def) => ({ path: def.path, text: renderNewMetricNote(def, input.today) }));
 
   const empty = events.length === 0 && registryRecords.length === 0 && notes.length === 0;
   const captureKey = `wetware:import:${data.exported_at}`;

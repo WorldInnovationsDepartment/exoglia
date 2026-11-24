@@ -22,7 +22,7 @@ sample vault in `fixtures/vault/`, so the commands and the output shown are what
 - [Metric notes](#metric-notes)
 - [Name resolution](#name-resolution)
 - [Commands](#commands): `log`, `confirm`, `undo`, `fix`, `query`, `status`, `check`, `hooks install`,
-  `metrics`, `entities`, `import wetware`
+  `metrics`, `entities`, `import wetware`, `panel`, `panels fill`
 - [Locking and sync](#locking-and-sync)
 - [When something goes wrong](#when-something-goes-wrong)
 - [The vault's sync script](#the-vaults-sync-script)
@@ -40,7 +40,8 @@ skills/metrics/    The agent skill (SKILL.md) released into the vault; Hive take
 scripts/           release.ts (bundle and copy into the vault), make-fixtures.ts (sample vault),
                    wetware-export.sql (the query behind the Wetware export file).
 fixtures/vault/    A small synthetic vault (six metric notes, events and registry of two writers,
-                   `mac` and `relay`) used by the examples in this file.
+                   `mac` and `relay`, two dashboard notes in Metrics/dashboards/) used by the
+                   examples in this file.
 test/sync-sh/      sync.sh, the tested copy of the vault's sync script, and its test harness.
 ```
 
@@ -62,8 +63,10 @@ export EXO_NOW=2026-11-23T10:00:00.000Z EXO_NO_SYNC=1
 - Reading examples run in place: `exo --vault fixtures/vault …`. `fixtures/vault` is a plain
   directory inside this repository, not a git repository of its own; the surrounding repository
   gives it a git work tree, which is all the reading commands (`query`, `status`, `check`,
-  `metrics`, `entities`) need. They write nothing: `git status` stays clean.
-- Never run a writing command (`log`, `confirm`, `undo`, `fix`, `import`, `hooks install`) against
+  `metrics`, `entities`, `panel`, `panels fill --dry-run`) need. They write nothing: `git status`
+  stays clean.
+- Never run a writing command (`log`, `confirm`, `undo`, `fix`, `import`, `hooks install`,
+  `panels fill`) against
   `fixtures/vault`. Make a writable copy instead:
 
   ```sh
@@ -299,7 +302,9 @@ entity: exercise       # optional: the attrs key that names an entity (gym.set �
   ignored. An invalid metric note is an error in `exo check`, and its metric does not exist for
   every other command.
 - Metric ids match `^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9_-]*)+$`.
-- Tools never edit an existing note. `exo confirm` may create a new note for a new metric.
+- Tools never edit an existing note, with one exception: `exo panels fill`, run by hand, adds the
+  default dashboard panels to notes that have none. `exo confirm` may create a new note for a new
+  metric; a new note carries the default panels of its value type (see `exo panels fill`).
 
 | value_type | unit | `value` | accepted input units | allowed range |
 |---|---|---|---|---|
@@ -1362,6 +1367,159 @@ Nothing to import from wetware-export.json (exported 2026-11-20T03:00:00Z): ever
 `goals` (`outcome` is `matches`, `mismatch`, `set-on-new-note` or `not-imported`) and `skipped`; an
 import adds `capture`, `undo` (the command), `paths`, `commit`, `sync` (the sync line) and
 `sync_reason`.
+
+### `exo panel <note-path>#<index|title> [--json] [--timeout <seconds>]`
+
+Runs one dashboard panel the way the Obsidian plugin renders it and prints its rows, or the error the
+panel would show. Agents run it on every panel before saving a note. Read-only: no lock, no writer id,
+no writes. The plugin and this command both call `runPanel` in `@exoglia/core`, so for the same files
+and the same day they give the same rows.
+
+A panel is a fenced code block with the info string `exo` in any note. Its body is YAML:
+
+````
+```exo
+type: bar                      # timeseries | bar | table | values | pie | heatmap
+title: Boxing minutes per week # optional
+range: 12w                     # optional, default 12w: Nd, Nw, Nm or Ny
+goal: 210                      # optional: a number, or a note property such as goal_week
+unit: min                      # optional, a display label
+sql: |
+  select week, sum(value) as minutes
+  from events
+  where metric = 'sport.boxing' and date between :from and :to
+  group by week order by week
+```
+````
+
+- `type` and `sql` are required; any other field name is an error (`unknown panel field "tittle"`).
+  The SQL is one read query over the views of [`exo query`](#exo-query-sql---json---limit-n---timeout-seconds).
+  Anything else fails with `only read queries are allowed: …`.
+- Parameters are bound as values, never pasted into the SQL: `:today` (the local day, by the same rule
+  as `exo status`), `:from` and `:to`, and `:<name>` for every property of the note whose name is a
+  plain identifier (lists and mappings are bound as JSON text, booleans as 1 and 0). `:from` and `:to`
+  come from the note's `from` and `to` properties (`YYYY-MM-DD`) when it has them, else from the
+  panel's `range` ending today: `Nd` is today and the N-1 days before, `Nw` starts on the Monday N-1
+  ISO weeks before the current one, `Nm` on the 1st of the month N-1 months back, `Ny` is 12×N
+  months. A parameter that is not bound is an error that lists the available ones.
+- Results map onto charts like this: the first column is the x axis or label and every other numeric
+  column is a series. A column named `series` turns long rows into one series per distinct value.
+  `values` shows the first row's numeric columns, with `<current> of <goal>, <n> remaining` when the
+  panel has a goal. `heatmap` takes a column of dates and one numeric column. `pie` uses the first
+  numeric column. `table` shows the rows as they are.
+- At most 5,000 rows; a longer result is cut and says so. Malformed lines in the event files are
+  skipped and named (on stderr here, as a notice on the panel in Obsidian). The stamp `data as of` is
+  the newest `recorded_at` of any record read.
+- The panel is chosen by its number in the note (1 = the first `exo` block) or by its title (exact,
+  else ignoring case). A note with one panel needs no `#`. The note path is taken relative to the vault
+  root, else to the current directory. `--timeout` and the output limit work as in `exo query`.
+
+Text output: the title and type, a line with the bound dates, the goal and the data-as-of time, then
+the rows as a markdown table (plus the goal progress for a `values` panel). An error exits 1 with
+`exo: panel <n> ("<title>"): <message>` on stderr; argument and note errors (no such panel, no such
+note) exit 1 like any usage error.
+
+```sh example
+exo --vault fixtures/vault panel "Metrics/dashboards/Sport.md#1"
+exo --vault fixtures/vault panel "Metrics/dashboards/Sport.md#Top kg per exercise"
+```
+
+```text
+Boxing and basketball per week (bar)
+from 2026-10-19 to 2026-11-23, today 2026-11-23; data as of 2026-11-23T08:30:00.000Z
+| week | boxing | basketball |
+| --- | --- | --- |
+| 2026-W44 | 60 | 90 |
+| 2026-W45 | 90 | 0 |
+| 2026-W46 | 165 | 60 |
+| 2026-W47 | 180 | 45 |
+| 2026-W48 | 90 | 0 |
+Top kg per exercise (timeseries)
+from 2026-09-07 to 2026-11-23, today 2026-11-23; data as of 2026-11-23T08:30:00.000Z
+| week | series | top_kg |
+| --- | --- | --- |
+| 2026-W45 | dumbbell bench press | 68 |
+| 2026-W45 | cable pull vertical | 50 |
+| 2026-W47 | dumbbell bench press | 62.5 |
+```
+
+`fixtures/vault/Metrics/dashboards/November.md` sets `from` and `to` in its properties and holds two
+broken panels. With `--json` the output is one object: `status`, `note`, `panel` (`index`, `line`,
+`title`, `type`, `range`, `goal`, `unit`), `params` (`from`, `to`, `today`, `goal`), `columns`, `rows`
+(objects, as in `exo query --json`), `truncated`, `data_as_of`, `notices` and `chart`, the structure
+a chart adapter draws (`kind` is `series`, `table`, `values` or `heatmap`). An error is
+`{"status":"error","code","message","note","panel","data_as_of","notices"}`.
+
+```sh example
+exo --vault fixtures/vault panel "Metrics/dashboards/November.md#2" 2>&1 # exit 1
+exo --vault fixtures/vault --json panel "Metrics/dashboards/November.md#Syntax error" # exit 1
+exo --vault fixtures/vault --json panel "Metrics/dashboards/Sport.md#3"
+```
+
+```text
+exo: panel 2 ("Broken"): unknown panel type "bad-type"; use one of timeseries, bar, table, values, pie, heatmap
+{"status":"error","code":"sql-error","message":"near \"as\": syntax error","note":"Metrics/dashboards/November.md","panel":{"index":3,"line":29,"title":"Syntax error"},"data_as_of":"2026-11-23T08:30:00.000Z","notices":[]}
+{"status":"ok","note":"Metrics/dashboards/Sport.md","panel":{"index":3,"line":37,"title":"Boxing this week","type":"values","range":"12w","goal":210,"unit":"min"},"params":{"from":"2026-09-07","to":"2026-11-23","today":"2026-11-23","goal":210},"columns":["minutes"],"rows":[{"minutes":90}],"truncated":false,"data_as_of":"2026-11-23T08:30:00.000Z","notices":[],"chart":{"kind":"values","items":[{"label":"minutes","value":90}],"goal":{"target":210,"current":90,"remaining":120,"reached":false,"text":"90 of 210, 120 remaining"},"unit":"min"}}
+```
+
+### `exo panels fill [--dry-run] [--json]`
+
+A one-off that adds the default panels to every metric note that has no `exo` block yet. A note with
+any `exo` block, and a file under `Metrics/` that is not a valid metric note, is left alone, so a
+second run changes nothing. The panels go under a `## Panels` heading before the note's closing
+`---` / `**See also:**` footer (at the end when there is none); nothing else in the note changes. It
+takes the clone lock while writing, needs no writer id and commits nothing: review the notes and
+commit them yourself. `--dry-run` writes nothing. `exo confirm` and `exo import wetware` put the same
+panels into every note they create. The panels use the note's own properties (`:metric`, `:entity`,
+`goal: goal_week`), so they follow later edits to the note.
+
+| value type | default panels |
+|---|---|
+| `duration`, `energy`, `number` | a 12-week bar of the metric's `agg` per week with the `goal_week` line; a values panel for the current week |
+| `mass` | a 90-day line of the last value per day |
+| `set` | sets per week (bar); top kg per entity per week (timeseries pivoted by the `entity` attribute), when the metric has an `entity` |
+| `boolean`, `count` | a 26-week calendar heatmap; the current streak in days (values) |
+
+```sh example
+exo --vault fixtures/vault panels fill --dry-run
+```
+
+```text
+Metrics/body.weight.md: would add 1 panel (Body weight, last 90 days)
+Metrics/food.meal.md: would add 2 panels (Meal per week; Meal this week)
+Metrics/gym.set.md: would add 2 panels (Sets per week; Top kg per exercise per week)
+Metrics/habit.read.md: would add 2 panels (Reading per week; Reading this week)
+Metrics/sport.basketball.md: would add 2 panels (Basketball per week; Basketball this week)
+Metrics/sport.boxing.md: would add 2 panels (Boxing per week; Boxing this week)
+Dry run: 6 notes would change; nothing written.
+```
+
+```sh example writes
+exo --vault /tmp/exo-demo panels fill
+exo --vault /tmp/exo-demo panel "Metrics/body.weight.md"
+```
+
+```text
+Metrics/body.weight.md: added 1 panel (Body weight, last 90 days)
+Metrics/food.meal.md: added 2 panels (Meal per week; Meal this week)
+Metrics/gym.set.md: added 2 panels (Sets per week; Top kg per exercise per week)
+Metrics/habit.read.md: added 2 panels (Reading per week; Reading this week)
+Metrics/sport.basketball.md: added 2 panels (Basketball per week; Basketball this week)
+Metrics/sport.boxing.md: added 2 panels (Boxing per week; Boxing this week)
+6 notes changed; nothing committed.
+Body weight, last 90 days (timeseries)
+from 2026-08-26 to 2026-11-23, today 2026-11-23; data as of 2026-11-23T08:30:00.000Z
+| date | kg |
+| --- | --- |
+| 2026-10-30 | 83.1 |
+| 2026-11-06 | 82.8 |
+| 2026-11-13 | 82.5 |
+| 2026-11-20 | 82.2 |
+| 2026-11-23 | 82 |
+```
+
+With `--json`: `{"status":"ok","dry_run":bool,"notes":[{"path","action","panels","reason"}]}`, where
+`action` is `added`, `would-add`, `unchanged` or `skipped`.
 
 ## Locking and sync
 

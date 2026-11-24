@@ -20,7 +20,7 @@ import {
   normalizeMeasurement,
   proposeEntity,
   proposeMetric,
-  renderMetricNote,
+  renderNewMetricNote,
   resolveAt,
   type CaptureRecord,
   type EventRecord,
@@ -658,7 +658,7 @@ export function planBatch(input: PlanInput): BatchPlan {
       `create:${JSON.stringify(def)}`,
     );
     if (!proposedNotes.some((n) => n.path === metricNotePath(def.metric)))
-      proposedNotes.push({ path: metricNotePath(def.metric), text: renderMetricNote(def, localDate(input.now.toISOString(), tz)) });
+      proposedNotes.push({ path: metricNotePath(def.metric), text: renderNewMetricNote(def, localDate(input.now.toISOString(), tz)) });
   }
 
   // Entities under proposed metrics resolve against a registry that includes the proposed notes.

@@ -41,7 +41,7 @@ import {
   parseMetricNote,
   proposeEntity,
   proposeMetric,
-  renderMetricNote,
+  renderNewMetricNote,
   validateAlias,
   validateAliasRemoved,
   validateCreated,
@@ -206,7 +206,7 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
         stale.push(`the proposed declaration of ${d.metric} no longer matches what the registry would propose`);
         continue;
       }
-      notes.push({ path, text: renderMetricNote(d.def, localDate(recordedAt, p.tz)) });
+      notes.push({ path, text: renderNewMetricNote(d.def, localDate(recordedAt, p.tz)) });
     }
     if (!createdFor("metric", d.metric)) {
       records.push(

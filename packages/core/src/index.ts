@@ -15,3 +15,8 @@ export * from "./views.ts";
 export * from "./query.ts";
 export * from "./status.ts";
 export * from "./format.ts";
+export * from "./sources.ts";
+export * from "./panel.ts";
+export * from "./panel-map.ts";
+export * from "./panel-run.ts";
+export * from "./panel-templates.ts";

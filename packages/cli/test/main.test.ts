@@ -50,7 +50,7 @@ describe("dispatch", () => {
   test("--help prints usage listing every command, exit 0", async () => {
     const r = await capture(["--help"]);
     expect(r.code).toBe(0);
-    for (const c of ["log", "confirm", "undo", "fix", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities"]) {
+    for (const c of ["log", "confirm", "undo", "fix", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities", "panel", "panels fill"]) {
       expect(r.stdout).toContain(c);
     }
   });
@@ -88,6 +88,13 @@ describe("dispatch", () => {
       ["hooks", "x"],
       ["hooks", "install", "x"],
       ["import"],
+      ["panel"],
+      ["panel", "a", "b"],
+      ["panel", "--bogus"],
+      ["panel", "Missing.md#1"],
+      ["panels"],
+      ["panels", "x"],
+      ["panels", "fill", "x"],
     ];
     for (const argv of cases) {
       const r = await capture(argv, { cwd: d });
@@ -115,7 +122,7 @@ describe("dispatch", () => {
 
   test("every command has its own module exporting run()", async () => {
     const names = Object.keys(COMMANDS).sort();
-    expect(names).toEqual(["check", "confirm", "entities", "fix", "hooks", "import", "log", "metrics", "query", "status", "undo"]);
+    expect(names).toEqual(["check", "confirm", "entities", "fix", "hooks", "import", "log", "metrics", "panel", "panels", "query", "status", "undo"]);
     for (const name of names) {
       const mod = await COMMANDS[name]!();
       expect(typeof mod.run).toBe("function");

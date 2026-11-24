@@ -15,7 +15,7 @@ import { loadVault, openDb, readerWarning } from "../store.ts";
 export const DEFAULT_TIMEOUT_SECONDS = 10;
 export const DEFAULT_MAX_OUTPUT_BYTES = 10_000_000;
 /** SQLite hard heap limit set inside the worker, so one enormous value fails fast ("out of memory"). */
-const WORKER_HEAP_LIMIT_BYTES = 128 * 1024 * 1024;
+export const WORKER_HEAP_LIMIT_BYTES = 128 * 1024 * 1024;
 
 export const HELP = `Usage: exo query "<sql>" [--limit N] [--timeout S] [--json]
 
@@ -40,7 +40,7 @@ function parseLimit(raw: string): number {
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-function parseTimeout(raw: string, source: string): number {
+export function parseTimeout(raw: string, source: string): number {
   const n = /^(\d+(\.\d*)?|\.\d+)$/.test(raw) ? Number(raw) : Number.NaN;
   if (!Number.isFinite(n) || n <= 0) {
     throw new UsageError(`${source} must be a positive number of seconds, got "${raw}"`);
@@ -48,7 +48,7 @@ function parseTimeout(raw: string, source: string): number {
   return n;
 }
 
-function parseMaxBytes(raw: string): number {
+export function parseMaxBytes(raw: string): number {
   if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
     throw new UsageError(`EXO_QUERY_MAX_BYTES must be a positive integer, got "${raw}"`);
   }
@@ -58,7 +58,7 @@ function parseMaxBytes(raw: string): number {
 /** Seconds added to the query's time limit before the watchdog acts, so the parent's own timer goes first. */
 const WATCHDOG_MARGIN_SECONDS = 2;
 /** Names the supervising parent's pid for the worker (watchdog: kill the worker once it is orphaned). */
-const PARENT_PID_ENV = "EXO_QUERY_PARENT_PID";
+export const PARENT_PID_ENV = "EXO_QUERY_PARENT_PID";
 
 /**
  * The watchdog, plain POSIX sh. Arguments: $1 worker pid, $2 supervising parent pid (may be empty),
@@ -81,7 +81,7 @@ while :; do
 done`;
 
 /** Starts the watchdog (worker only). Returns a function that stops it; never throws. */
-function startWatchdog(root: string, parentPid: string | undefined, timeoutSeconds: number): () => void {
+export function startWatchdog(root: string, parentPid: string | undefined, timeoutSeconds: number): () => void {
   try {
     const seconds = Math.min(MAX_TIMER_MS, Math.ceil(timeoutSeconds) + WATCHDOG_MARGIN_SECONDS);
     const helper = Bun.spawn(["sh", "-c", WATCHDOG_SCRIPT, "exo-query-watchdog", String(process.pid), parentPid ?? "", String(seconds), root], {
@@ -144,7 +144,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
         ? parseTimeout(ctx.env.EXO_QUERY_TIMEOUT, "EXO_QUERY_TIMEOUT")
         : DEFAULT_TIMEOUT_SECONDS;
   const maxBytes = ctx.env.EXO_QUERY_MAX_BYTES ? parseMaxBytes(ctx.env.EXO_QUERY_MAX_BYTES) : DEFAULT_MAX_OUTPUT_BYTES;
-  if (!worker) return supervise(ctx, argv, timeoutSeconds, maxBytes);
+  if (!worker) return supervise(ctx, "query", argv, timeoutSeconds, maxBytes);
 
   const stopWatchdog = startWatchdog(ctx.root, ctx.env[PARENT_PID_ENV], timeoutSeconds);
   try {
@@ -180,12 +180,12 @@ async function runWorker(ctx: Context, sql: string, limit: number): Promise<numb
 
 /**
  * Parent side: runs this same program again as the worker (same executable and script, so it works
- * from source and from the single-file bundle), kills it on timeout or too much output, and relays
- * its output and exit code only when it finished within both limits.
+ * from source and from the single-file bundle) for `command` (`query`, `panel`), kills it on timeout
+ * or too much output, and relays its output and exit code only when it finished within both limits.
  */
-async function supervise(ctx: Context, argv: string[], timeoutSeconds: number, maxBytes: number): Promise<number> {
+export async function supervise(ctx: Context, command: string, argv: string[], timeoutSeconds: number, maxBytes: number): Promise<number> {
   const script = process.argv[1];
-  const args = [process.execPath, ...(script ? [script] : []), "--vault", ctx.root, ...(ctx.json ? ["--json"] : []), "query", ...argv];
+  const args = [process.execPath, ...(script ? [script] : []), "--vault", ctx.root, ...(ctx.json ? ["--json"] : []), command, ...argv];
   const proc = Bun.spawn(args, {
     cwd: process.cwd(),
     env: { ...ctx.env, EXO_QUERY_WORKER: "1", [PARENT_PID_ENV]: String(process.pid) },

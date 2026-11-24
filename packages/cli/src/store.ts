@@ -5,11 +5,10 @@
 // resolution see the state they are about to append to.
 
 import {
-  buildRegistry,
+  loadMetrics,
+  READ_ANYWAY_CODES,
   openViews,
-  parseEventFile,
-  parseRegistryFile,
-  resolve,
+  viewDataOf,
   type Database,
   type Located,
   type LogRecord,
@@ -34,19 +33,18 @@ export interface Vault {
   log: ResolvedLog;
   /** Metrics from the notes, entities and learned aliases from the registry files. */
   registry: Registry;
+  /** The newest `recorded_at` of any record read, or null (the panels' data-as-of stamp). */
+  dataAsOf: string | null;
 }
 
 const byPath = <T extends { path: string }>(a: T, b: T): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-
-/** Reader problems after which the content is still read (nothing was left out). */
-const READ_ANYWAY = new Set(["missing-final-newline", "invalid-utf8"]);
 
 /**
  * The stderr line of the reading commands for one reader problem: "skipped" only when a line
  * really was left out (README "Resolved view").
  */
 export function readerWarning(p: Pick<Problem, "code" | "message">): string {
-  return READ_ANYWAY.has(p.code)
+  return READ_ANYWAY_CODES.has(p.code)
     ? `warning: ${p.message} (run \`exo check\` for details)`
     : `warning: ${p.message} (skipped; run \`exo check\` for details)`;
 }
@@ -59,38 +57,19 @@ export function loadVault(root: string): Vault {
   files.registry.sort(byPath);
   files.notes.sort(byPath);
 
-  const problems: Problem[] = [];
-  const eventRecords: Located<LogRecord>[] = [];
-  for (const f of files.events) {
-    if (!f.utf8Valid) problems.push({ severity: "error", code: "invalid-utf8", message: `${f.path}: not valid UTF-8`, file: f.path });
-    const r = parseEventFile(f.text, f.path);
-    eventRecords.push(...r.records);
-    problems.push(...r.problems);
-  }
-  const registryRecords: Located<RegistryRecord>[] = [];
-  for (const f of files.registry) {
-    if (!f.utf8Valid) problems.push({ severity: "error", code: "invalid-utf8", message: `${f.path}: not valid UTF-8`, file: f.path });
-    const r = parseRegistryFile(f.text, f.path);
-    registryRecords.push(...r.records);
-    problems.push(...r.problems);
-  }
-
+  const loaded = loadMetrics({ events: files.events, registry: files.registry, notes: files.notes.map((n) => ({ path: n.path, text: n.text })) });
   return {
     files,
-    eventRecords,
-    registryRecords,
-    problems,
-    log: resolve(eventRecords),
-    registry: buildRegistry({ notes: files.notes.map((n) => ({ path: n.path, text: n.text })), records: registryRecords }),
+    eventRecords: loaded.eventRecords,
+    registryRecords: loaded.registryRecords,
+    problems: loaded.problems,
+    log: loaded.log,
+    registry: loaded.registry,
+    dataAsOf: loaded.dataAsOf,
   };
 }
 
 /** Opens the five read-only SQL views over a loaded vault. */
 export async function openDb(vault: Vault): Promise<Database> {
-  return openViews(sqlWasm(), {
-    events: vault.log.events,
-    captures: vault.log.captures,
-    metrics: [...vault.registry.metrics],
-    entities: [...vault.registry.entities],
-  });
+  return openViews(sqlWasm(), viewDataOf(vault));
 }

@@ -27,8 +27,8 @@ const NOW = "2026-11-23T10:00:00.000Z";
 const DEMO_PATH = "/tmp/exo-demo";
 const ULID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/g;
 
-/** The eleven commands every one of which must have at least one tested example. */
-const COMMANDS = ["log", "confirm", "undo", "fix", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities"];
+/** The commands every one of which must have at least one tested example. */
+const COMMANDS = ["log", "confirm", "undo", "fix", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities", "panel", "panels fill"];
 
 // --- engine begin -------------------------------------------------------------------------------
 
@@ -53,12 +53,12 @@ export interface Example {
 // `<<'EOF'`, `<<EOF`, `<<-EOF`; not a run of `<` inside a quoted string.
 const HEREDOC = /(?<![<'"])<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
 
-/** `log`, `hooks install`, `import wetware`, ... for a line that starts with `exo`. */
+/** `log`, `hooks install`, `import wetware`, `panels fill`, ... for a line that starts with `exo`. */
 export function commandName(line: string): string | undefined {
   const m = /^exo((?:\s+--json|\s+--vault\s+\S+)*)\s+(\S+)(?:\s+(\S+))?/.exec(line);
   if (!m) return undefined;
   const [, , first, second] = m;
-  if (first === "hooks" || first === "import") return `${first} ${second ?? ""}`.trim();
+  if (first === "hooks" || first === "import" || first === "panels") return `${first} ${second ?? ""}`.trim();
   return first;
 }
 

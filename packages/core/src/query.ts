@@ -113,6 +113,19 @@ export function validateQuery(sql: string): Result<string> {
   return { ok: true, value: sql.slice(first.start, body[body.length - 1]!.end) };
 }
 
+/**
+ * The named parameters `sql` uses (`:name`, `@name`, `$name`, prefix included), in order of first
+ * use, ignoring strings, quoted identifiers and comments. Empty when the SQL cannot be tokenized
+ * (the validator reports that).
+ */
+export function queryParameters(sql: string): string[] {
+  const lexed = tokenize(sql);
+  if ("error" in lexed) return [];
+  const seen = new Set<string>();
+  for (const t of lexed.tokens) if (t.kind === "param") seen.add(t.text);
+  return [...seen];
+}
+
 export type QueryParams = Record<string, string | number | boolean | null | undefined>;
 
 export type QueryResult = { columns: string[]; rows: unknown[][]; truncated: boolean };

@@ -23,7 +23,7 @@ export interface CommandModule {
 }
 export type CommandLoader = () => Promise<CommandModule>;
 
-/** Command name -> lazy module. `hooks` and `import` receive their subcommand in argv. */
+/** Command name -> lazy module. `hooks`, `import` and `panels` receive their subcommand in argv. */
 export const COMMANDS: Record<string, CommandLoader> = {
   log: () => import("./commands/log.ts"),
   confirm: () => import("./commands/confirm.ts"),
@@ -36,6 +36,8 @@ export const COMMANDS: Record<string, CommandLoader> = {
   import: () => import("./commands/import.ts"),
   metrics: () => import("./commands/metrics.ts"),
   entities: () => import("./commands/entities.ts"),
+  panel: () => import("./commands/panel.ts"),
+  panels: () => import("./commands/panels.ts"),
 };
 
 export const USAGE = `exo ${VERSION}: the metrics event log of an Obsidian vault
@@ -54,6 +56,9 @@ Commands:
   import wetware <export.json> [--dry-run] [--no-sync] [--map "<name>=<metric id>"]...
   metrics                                         list metrics
   entities [--metric <id>]                        list entities
+  panel <note-path>#<index|title> [--timeout <seconds>]
+                                                  run one exo panel of a note, print its rows
+  panels fill [--dry-run]                         add default panels to metric notes that have none
 
 Global flags: --vault <path>, --json, --help, --version
 Exit codes: 0 done, 1 invalid input or failed check, 2 environment problem.`;
