@@ -331,6 +331,78 @@ sport.basketball    0 /  90 min    90 left
 
 Answer from the boxing line: "Boxing this week: 90 min of the 210 goal, 120 min left." `status` covers goals only; for a metric without a goal, or a month (`status --period month`), use a query.
 
+## Dashboard panels
+
+Use this when the user asks for a chart or dashboard, or when you add a panel to a note. A panel is a fenced code block with the info string `exo`. The Obsidian plugin draws it; `exo panel` runs it in the terminal and gives the same rows. Panels are read-only: they never write anything.
+
+````
+```exo
+type: bar
+title: "Boxing per week"
+range: 12w
+goal: goal_week
+unit: "min"
+sql: |
+  select week, sum(value) as minutes
+  from events
+  where metric = :metric and date between :from and :to
+  group by week
+  order by week
+```
+````
+
+**Fields** (the body is YAML; any other field is an error):
+
+| Field | Required | Meaning |
+|---|---|---|
+| `type` | yes | `timeseries`, `bar`, `table`, `values`, `pie` or `heatmap` |
+| `sql` | yes | one `SELECT` or `WITH … SELECT` over the views `events`, `metrics`, `entities`, `goals` |
+| `title` | no | short sentence-case name; `exo panel` finds a panel by it |
+| `range` | no | `Nd`, `Nw`, `Nm` or `Ny`, default `12w`; sets `:from` and `:to` |
+| `goal` | no | a number, or the name of a number property of the same note (`goal_week`) |
+| `unit` | no | display label (`min`, `kg`, `sets`) |
+
+**Types and the result each expects.** The first column is the x axis or the label; every other numeric column is a series.
+
+| Type | Result shape |
+|---|---|
+| `bar` | `week` (or `date`, `month`) plus one or more numeric columns |
+| `timeseries` | the same; a column named `series` turns long rows into one line per value, so `week, series, top_kg` is one line per exercise |
+| `values` | one row; its numeric columns are shown as large numbers, with "x of goal, n remaining" when the panel has a `goal` |
+| `heatmap` | a column of dates and one numeric column |
+| `table` | any rows, shown as they are |
+| `pie` | label plus one numeric column; do not use it by default |
+
+**Parameters.** They are bound as values, never pasted into the SQL:
+
+- `:from` and `:to` are the first and last day of `range` (ending today), or the note's `from` and `to` properties (`YYYY-MM-DD`) when it has them. `Nw` starts on the Monday N-1 weeks back.
+- `:today` is the local day.
+- Every property of the note whose name is a plain identifier is `:<name>`. In a metric note `:metric`, `:entity` and `:goal_week` are the metric id, the entity attribute and the goal. In a dashboard note use the id as text (`metric = 'sport.boxing'`) and add the properties you need.
+- An unknown parameter is an error that lists the available ones.
+
+**Goals.** `goal: 210` is a number. `goal: goal_week` reads the property of the note the panel is in, so a metric note follows its own goal. A dashboard cannot read another note's properties: copy the goal into the dashboard's properties (`goal_boxing: 210`) and say so in the note. Use `coalesce(sum(value), 0)` in a `values` panel so a week with no data shows 0 and not an error.
+
+**Limits.** One read-only statement (the same validator as `exo query`); at most 5,000 rows, a longer result is cut and says so.
+
+**Where panels live.** Default panels sit under `## Panels` in each metric note. Dashboards are notes in `Metrics/dashboards/` (`Sport.md`, `Habits.md`); a note may mix prose and panels. Dashboard notes carry the normal frontmatter (`type: knowledge`, `ai_page: true`).
+
+**Design rules when you write a panel:**
+
+1. One idea per panel. Two goals or two units mean two panels.
+2. Summary first, then trends, then detail: values tiles at the top, weekly and daily charts next, heatmaps and tables last.
+3. No pie unless the user asks for one. Parts of a whole go in a table or a bar.
+4. A short sentence-case title that says what and when ("Boxing per week"); the unit goes in `unit`, not in every column name.
+5. Use the metric's goal when it has one; never invent a target.
+6. Keep a chart to five series at most (limit with a subquery, as the top-five exercises panel does). A period without events is a gap, not a zero, except in a `values` panel.
+
+**Before you save a panel:** run `exo panel <note>#<panel>` (the panel's number or its title) and fix every error. A panel that has not run clean is not saved. The panel must also run when there is no data yet: an empty result is fine, an error is not.
+
+```sh
+exo panel "Metrics/dashboards/Sport.md#Boxing per week"
+exo panel "Metrics/dashboards/Sport.md#3" --json
+exo panels fill --dry-run      # adds default panels to notes that have none; by hand, rarely
+```
+
 ## Ready queries
 
 `exo query "<sql>"`: one `SELECT`, read-only, over the views `events`, `metrics`, `entities`, `goals`, `captures`.
