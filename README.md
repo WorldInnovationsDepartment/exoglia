@@ -36,7 +36,7 @@ packages/core/     @exoglia/core: format, reader, resolver, registry, sql.js vie
                    Pure TypeScript. No fs, no git, no process, no Bun or Node APIs, because the
                    Obsidian plugin (iOS web view) reuses it. Inputs are strings and bytes.
 packages/cli/      @exoglia/cli: the `exo` program. Bun-only: files, git, lock, arguments.
-skills/metrics/    The agent skill (SKILL.md) released into the vault and into Hive.
+skills/metrics/    The agent skill (SKILL.md) released into the vault; Hive takes it as a submodule.
 scripts/           release.ts (bundle and copy into the vault), make-fixtures.ts (sample vault),
                    wetware-export.sql (the query behind the Wetware export file).
 fixtures/vault/    A small synthetic vault (six metric notes, events and registry of two writers,
@@ -111,7 +111,6 @@ commit or push anything; the copy in the vault becomes part of the vault's next 
 | option | meaning |
 |---|---|
 | `--vault <path>` | vault root (env `EXO_VAULT`, default `~/knowledge_base`); must contain `Metrics/` |
-| `--brain <path>` | Hive repository (env `EXO_BRAIN`, default `~/my/projects/agent-os/Hive`) |
 | `--no-vault` | build and smoke-test only; copy nothing |
 | `--no-skill` | do not copy the skill folder |
 | `--dry-run` | build and smoke-test, print what would be copied, write only under `dist/` |
@@ -119,9 +118,10 @@ commit or push anything; the copy in the vault becomes part of the vault's next 
 
 It writes `dist/exo.js` and `packages/cli/src/generated/sql-wasm.ts` (both git-ignored), then
 `<vault>/Metrics/tools/exo.js`, and the folder `skills/metrics/` to `<vault>/.claude/skills/metrics/`,
-`<vault>/.agents/skills/metrics/` and `<brain>/vendor/skills/metrics/` (the last is skipped
-with a warning when `<brain>/vendor/skills` does not exist). Each destination folder is
-made identical to the source. Exit code 1 for bad options or a missing vault, 2 when the smoke test
+and `<vault>/.agents/skills/metrics/`. Each destination folder is made identical to the source.
+Hive is not a release target: it holds this repository as the submodule
+`vendor/exoglia`, so Relay reads `skills/metrics/SKILL.md` straight from a
+checkout, and the host's daily `agent-sync.sh` moves that checkout to the tip of `main`. Exit code 1 for bad options or a missing vault, 2 when the smoke test
 fails.
 
 Make releases deliberately: git keeps every version of the bundle, so each release adds about 1.5 MB
@@ -1526,4 +1526,4 @@ synthetic export `packages/cli/test/fixtures/wetware-export.json` shows the shap
 | `EXO_QUERY_TIMEOUT` | default of `exo query --timeout`, in seconds (default 10) |
 | `EXO_QUERY_MAX_BYTES` | output limit of `exo query` (default 10,000,000) |
 | `EXO_BIN` | for the pre-commit hook: the script to run instead of `Metrics/tools/exo.js` |
-| `EXO_VAULT`, `EXO_BRAIN` | defaults for `bun run release --vault` and `--brain` |
+| `EXO_VAULT` | default for `bun run release --vault` |

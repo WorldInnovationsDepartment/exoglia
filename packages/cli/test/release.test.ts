@@ -17,13 +17,11 @@ function release(args: string[], env: Record<string, string> = {}) {
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
-function makeVault(): { vault: string; brain: string } {
+function makeVault(): { vault: string } {
   const root = tempDir("exo-rel-");
   const vault = join(root, "vault");
-  const brain = join(root, "brain");
   mkdirSync(join(vault, "Metrics"), { recursive: true });
-  mkdirSync(join(brain, "packs", "personal", "skills"), { recursive: true });
-  return { vault, brain };
+  return { vault };
 }
 
 function files(dir: string, rel = ""): string[] {
@@ -53,7 +51,7 @@ let first: ReturnType<typeof release>;
 let isolated: string;
 
 beforeAll(() => {
-  first = release(["--vault", placed.vault, "--brain", placed.brain]);
+  first = release(["--vault", placed.vault]);
   isolated = tempDir("exo-iso-");
   copyFileSync(join(placed.vault, "Metrics", "tools", "exo.js"), join(isolated, "exo.js"));
 }, 60_000);
@@ -69,8 +67,8 @@ function runIsolated(args: string[], env: Record<string, string> = {}) {
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
-describe("release into temp vault and brain", () => {
-  test("exits 0 and writes the bundle and three identical skill copies", () => {
+describe("release into a temp vault", () => {
+  test("exits 0 and writes the bundle and two identical skill copies", () => {
     expect(first.code).toBe(0);
     expect(first.out).toContain(`exo ${VERSION}`);
     expect(first.out).toMatch(/sqlite: 3\.\d+/);
@@ -78,7 +76,6 @@ describe("release into temp vault and brain", () => {
     expect((statSync(join(placed.vault, "Metrics", "tools", "exo.js")).mode & 0o777).toString(8)).toBe("644");
     sameAsSource(join(placed.vault, ".claude", "skills", "metrics"));
     sameAsSource(join(placed.vault, ".agents", "skills", "metrics"));
-    sameAsSource(join(placed.brain, "packs", "personal", "skills", "metrics"));
     expect(files(join(placed.vault, "Metrics", "tools"))).toEqual(["exo.js"]);
   });
 
@@ -120,11 +117,10 @@ describe("release into temp vault and brain", () => {
 describe("options", () => {
   test("running twice is idempotent and removes stale skill files", () => {
     const v = makeVault();
-    expect(release(["--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    expect(release(["--vault", v.vault]).code).toBe(0);
     const dests = [
       join(v.vault, ".claude", "skills", "metrics"),
       join(v.vault, ".agents", "skills", "metrics"),
-      join(v.brain, "packs", "personal", "skills", "metrics"),
     ];
     for (const d of dests) {
       writeFileSync(join(d, "stale.md"), "old");
@@ -132,43 +128,42 @@ describe("options", () => {
       writeFileSync(join(d, "old-dir", "x.md"), "old");
       writeFileSync(join(d, "SKILL.md"), "tampered");
     }
-    expect(release(["--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    expect(release(["--vault", v.vault]).code).toBe(0);
     for (const d of dests) sameAsSource(d);
     const bundle1 = readFileSync(join(v.vault, "Metrics", "tools", "exo.js"));
-    expect(release(["--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    expect(release(["--vault", v.vault]).code).toBe(0);
     expect(Buffer.compare(bundle1, readFileSync(join(v.vault, "Metrics", "tools", "exo.js")))).toBe(0);
     for (const d of dests) sameAsSource(d);
   }, 60_000);
 
   test("--dry-run writes nothing outside dist/", () => {
     const v = makeVault();
-    const before = [snapshot(v.vault), snapshot(v.brain)];
-    const r = release(["--dry-run", "--vault", v.vault, "--brain", v.brain]);
+    const before = [snapshot(v.vault)];
+    const r = release(["--dry-run", "--vault", v.vault]);
     expect(r.code).toBe(0);
     expect(r.out).toContain("would write");
-    expect([snapshot(v.vault), snapshot(v.brain)]).toEqual(before);
+    expect([snapshot(v.vault)]).toEqual(before);
     expect(existsSync(join(v.vault, "Metrics", "tools"))).toBe(false);
   });
 
   test("--no-vault writes nothing outside dist/", () => {
     const v = makeVault();
-    const before = [snapshot(v.vault), snapshot(v.brain)];
-    const r = release(["--no-vault", "--vault", v.vault, "--brain", v.brain]);
+    const before = [snapshot(v.vault)];
+    const r = release(["--no-vault", "--vault", v.vault]);
     expect(r.code).toBe(0);
-    expect([snapshot(v.vault), snapshot(v.brain)]).toEqual(before);
+    expect([snapshot(v.vault)]).toEqual(before);
   });
 
   test("--no-skill copies only the bundle", () => {
     const v = makeVault();
-    expect(release(["--no-skill", "--vault", v.vault, "--brain", v.brain]).code).toBe(0);
+    expect(release(["--no-skill", "--vault", v.vault]).code).toBe(0);
     expect(existsSync(join(v.vault, "Metrics", "tools", "exo.js"))).toBe(true);
     expect(existsSync(join(v.vault, ".claude"))).toBe(false);
-    expect(existsSync(join(v.brain, "packs", "personal", "skills", "metrics"))).toBe(false);
   });
 
-  test("EXO_VAULT and EXO_BRAIN select the targets", () => {
+  test("EXO_VAULT selects the vault", () => {
     const v = makeVault();
-    const r = release([], { EXO_VAULT: v.vault, EXO_BRAIN: v.brain });
+    const r = release([], { EXO_VAULT: v.vault });
     expect(r.code).toBe(0);
     expect(existsSync(join(v.vault, "Metrics", "tools", "exo.js"))).toBe(true);
   });
@@ -187,14 +182,11 @@ describe("options", () => {
     expect(existsSync(marker) ? statSync(marker).mtimeMs : 0).toBe(stamp);
   });
 
-  test("a brain without vendor/skills is skipped with a warning", () => {
+  test("--brain is no longer an option: Hive takes the skill as a submodule", () => {
     const v = makeVault();
-    const brain = tempDir("exo-brain-");
-    const r = release(["--vault", v.vault, "--brain", brain]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("warning");
-    expect(files(brain)).toEqual([]);
-    sameAsSource(join(v.vault, ".claude", "skills", "metrics"));
+    const r = release(["--vault", v.vault, "--brain", tempDir("exo-brain-")]);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain("unknown option");
   });
 
   test("an unknown option fails; --help prints usage", () => {

@@ -19,19 +19,17 @@ const SKILL_SRC = join(ROOT, "skills", "metrics");
 const USAGE = `Usage: bun run release [options]
 
 Bundles the CLI into dist/exo.js (sql.js wasm inlined), smoke-tests it, and copies it to
-<vault>/Metrics/tools/exo.js and the skill folder skills/metrics/ to three places.
+<vault>/Metrics/tools/exo.js and the skill folder skills/metrics/ to the vault's .claude/skills/ and .agents/skills/.
+Hive gets the skill from this repository as a git submodule, not from a copy.
 
 Options:
   --vault <path>   vault root (env EXO_VAULT; default ~/knowledge_base); must contain Metrics/
-  --brain <path>   Hive repository (env EXO_BRAIN; default ~/my/projects/agent-os/Hive);
-                   the skill copy to <brain>/vendor/skills/metrics is skipped with a
-                   warning when <brain>/vendor/skills does not exist
   --no-vault       build and smoke-test only; copy nothing
   --no-skill       do not copy the skill folder
   --dry-run        build and smoke-test, print what would be copied, write only under dist/
   --help, -h       this text`;
 
-interface Opts { vault: string; brain: string; noVault: boolean; noSkill: boolean; dryRun: boolean }
+interface Opts { vault: string; noVault: boolean; noSkill: boolean; dryRun: boolean }
 
 function fail(msg: string, code = 1): never {
   process.stderr.write(`release: ${msg}\n`);
@@ -42,7 +40,6 @@ function parseArgs(argv: string[]): Opts {
   const env = process.env;
   const o: Opts = {
     vault: env.EXO_VAULT || join(homedir(), "knowledge_base"),
-    brain: env.EXO_BRAIN || join(homedir(), "my", "projects", "agent-os", "Hive"),
     noVault: false, noSkill: false, dryRun: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -59,14 +56,12 @@ function parseArgs(argv: string[]): Opts {
     };
     if (a === "--help" || a === "-h") { process.stdout.write(`${USAGE}\n`); process.exit(0); }
     else if (a === "--vault" || a.startsWith("--vault=")) o.vault = value("--vault");
-    else if (a === "--brain" || a.startsWith("--brain=")) o.brain = value("--brain");
     else if (a === "--no-vault") o.noVault = true;
     else if (a === "--no-skill") o.noSkill = true;
     else if (a === "--dry-run") o.dryRun = true;
     else fail(`unknown option ${a}\n\n${USAGE}`);
   }
   o.vault = resolve(o.vault);
-  o.brain = resolve(o.brain);
   return o;
 }
 
@@ -193,11 +188,6 @@ async function main(): Promise<void> {
         join(opts.vault, ".claude", "skills", "metrics"),
         join(opts.vault, ".agents", "skills", "metrics"),
       ];
-      if (isDir(join(opts.brain, "packs", "personal", "skills"))) {
-        targets.push(join(opts.brain, "packs", "personal", "skills", "metrics"));
-      } else {
-        warnings.push(`brain skills directory ${join(opts.brain, "packs", "personal", "skills")} not found; skipped the Hive skill copy`);
-      }
       for (const t of targets) {
         if (copying) syncDir(SKILL_SRC, t);
         written.push(`${verb} ${t}/ (${listFiles(SKILL_SRC).length} files)`);
