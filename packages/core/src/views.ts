@@ -10,27 +10,33 @@ export type ViewData = {
   events: EventRecord[];
   captures: CaptureRecord[];
   metrics: MetricDef[];
+  /** Entities that are not merged into another (`Registry.entities`). */
   entities: EntityDef[];
+  /**
+   * The canonical name of an entity name written in an event of `metric` (merges followed), or
+   * undefined to keep the name as written (`Registry.canonicalEntity`). Absent: names stay as written.
+   */
+  canonicalEntity?: (metric: string, name: string) => string | undefined;
 };
 
 /** The documented columns of each view, in order. */
 export const VIEW_COLUMNS = {
   events: [
-    "id", "ts", "recorded_at", "tz", "date", "day", "week", "month", "metric", "value", "attrs", "src",
+    "id", "ts", "recorded_at", "tz", "date", "day", "week", "month", "metric", "entity", "value", "attrs", "src",
     "session", "capture", "dedupe_key",
   ],
   captures: ["id", "recorded_at", "src", "text", "dedupe_key"],
   metrics: [
     "metric", "title", "value_type", "unit", "agg", "entity", "aliases", "tags", "goal_week", "goal_month", "path",
   ],
-  entities: ["metric", "kind", "name", "tags", "aliases", "src", "recorded_at"],
+  entities: ["metric", "kind", "name", "description", "facets", "tags", "aliases", "src", "recorded_at"],
   goals: ["metric", "period", "target", "agg", "unit"],
 } as const;
 
 const SCHEMA = `
 create table _events (
   id text primary key, ts text not null, recorded_at text not null, tz text not null, date text not null,
-  metric text not null, value real, attrs text not null, src text not null,
+  metric text not null, entity text, value real, attrs text not null, src text not null,
   session text, capture text, dedupe_key text
 );
 create index _events_metric on _events(metric);
@@ -41,18 +47,19 @@ create table _metrics (
   aliases text not null, tags text not null, goal_week real, goal_month real, path text
 );
 create table _entities (
-  metric text, kind text, name text, tags text not null, aliases text not null, src text, recorded_at text
+  metric text, kind text, name text, description text, facets text not null, tags text not null,
+  aliases text not null, src text, recorded_at text
 );
 create view events as select
   id, ts, recorded_at, tz, date, date as day,
   strftime('%G-W%V', date) as week,
   substr(date, 1, 7) as month,
-  metric, value, attrs, src, session, capture, dedupe_key
+  metric, entity, value, attrs, src, session, capture, dedupe_key
   from _events;
 create view captures as select id, recorded_at, src, text, dedupe_key from _captures;
 create view metrics as select
   metric, title, value_type, unit, agg, entity, aliases, tags, goal_week, goal_month, path from _metrics;
-create view entities as select metric, kind, name, tags, aliases, src, recorded_at from _entities;
+create view entities as select metric, kind, name, description, facets, tags, aliases, src, recorded_at from _entities;
 create view goals as
   select metric, 'week' as period, goal_week as target, agg, unit from _metrics where goal_week is not null
   union all
@@ -65,17 +72,22 @@ create view goals as
  */
 export function buildDatabase(SQL: SqlJsStatic, data: ViewData, opts: { minVersion?: string } = {}): Database {
   const db = openDatabase(SQL, opts);
+  const entityKeys = new Map<string, string>();
+  for (const m of data.metrics) if (m.entity !== null) entityKeys.set(m.metric, m.entity);
   try {
     db.exec(SCHEMA);
     db.exec("begin");
     try {
       insertAll(
         db,
-        "insert into _events values (?,?,?,?,?,?,?,?,?,?,?,?)",
-        data.events.map((e) => [
-          e.id, e.ts, e.recorded_at, e.tz, e.date, e.metric, e.value ?? null, JSON.stringify(e.attrs ?? {}),
-          e.src, e.session ?? null, e.capture ?? null, e.dedupe_key ?? null,
-        ]),
+        "insert into _events values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        data.events.map((e) => {
+          const { entity, attrs } = canonicalAttrs(e, entityKeys, data.canonicalEntity);
+          return [
+            e.id, e.ts, e.recorded_at, e.tz, e.date, e.metric, entity, e.value ?? null, JSON.stringify(attrs),
+            e.src, e.session ?? null, e.capture ?? null, e.dedupe_key ?? null,
+          ];
+        }),
       );
       insertAll(
         db,
@@ -92,9 +104,10 @@ export function buildDatabase(SQL: SqlJsStatic, data: ViewData, opts: { minVersi
       );
       insertAll(
         db,
-        "insert into _entities values (?,?,?,?,?,?,?)",
+        "insert into _entities values (?,?,?,?,?,?,?,?,?)",
         data.entities.map((n) => [
-          n.metric, n.kind, n.name, JSON.stringify(n.tags), JSON.stringify(n.aliases), n.src, n.recorded_at,
+          n.metric, n.kind, n.name, n.description ?? null, JSON.stringify(n.facets ?? {}), JSON.stringify(n.tags),
+          JSON.stringify(n.aliases), n.src, n.recorded_at,
         ]),
       );
       db.exec("commit");
@@ -108,6 +121,25 @@ export function buildDatabase(SQL: SqlJsStatic, data: ViewData, opts: { minVersi
     db.close();
     throw e;
   }
+}
+
+/**
+ * The `entity` column and the `attrs` of an event in the views: for a metric that declares an
+ * entity and an event whose entity attribute is text, the canonical name (merges followed) in both;
+ * the name as written when it does not resolve exactly. Otherwise null and `attrs` untouched.
+ */
+function canonicalAttrs(
+  e: EventRecord,
+  entityKeys: ReadonlyMap<string, string>,
+  canonical: ViewData["canonicalEntity"],
+): { entity: string | null; attrs: Record<string, unknown> } {
+  const attrs = e.attrs ?? {};
+  const key = entityKeys.get(e.metric);
+  if (key === undefined) return { entity: null, attrs };
+  const written = attrs[key];
+  if (typeof written !== "string") return { entity: null, attrs };
+  const name = canonical?.(e.metric, written) ?? written;
+  return { entity: name, attrs: name === written ? attrs : { ...attrs, [key]: name } };
 }
 
 function insertAll(db: Database, sql: string, rows: (string | number | null)[][]): void {

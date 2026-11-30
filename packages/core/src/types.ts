@@ -72,8 +72,15 @@ export interface EntityRecord {
   metric: string;
   entity_kind: string;
   name: string;
+  /** Old flat tag list; still required on disk so older readers keep the line. */
   tags: string[];
   aliases: string[];
+  /** Short text that tells the entity apart from its neighbours. Optional (absent on old lines). */
+  description?: string;
+  /** Facet name -> one value (`{"equipment": "dumbbell"}`). Optional (absent on old lines). */
+  facets?: Record<string, string>;
+  /** Id of the declaration this one redeclares on purpose (another writer's included); no `entity-conflict` between the two. */
+  replaces?: string;
   capture?: string;
 }
 
@@ -108,13 +115,49 @@ export interface CreatedRecord {
   src: string;
   what: "metric" | "entity";
   metric: string;
-  proposal: string;
+  /** The confirmed proposal; required for a metric, absent for an entity created by a batch hint. */
+  proposal?: string;
   capture: string;
   entity_kind?: string;
   name?: string;
 }
 
-export type RegistryRecord = EntityRecord | AliasRecord | AliasRemovedRecord | CreatedRecord;
+/** Says that entity `from` now is entity `into` (same metric and kind); names are folded. */
+export interface MergeRecord {
+  kind: "merge";
+  id: string;
+  recorded_at: string;
+  src: string;
+  metric: string;
+  entity_kind: string;
+  from: string;
+  into: string;
+  capture?: string;
+}
+
+/**
+ * Withdraws the merge of `from` (whatever its target). `into` is informational: the merge that
+ * was withdrawn, when the writer knew it.
+ */
+export interface MergeRemovedRecord {
+  kind: "merge-removed";
+  id: string;
+  recorded_at: string;
+  src: string;
+  metric: string;
+  entity_kind: string;
+  from: string;
+  into?: string;
+  capture?: string;
+}
+
+export type RegistryRecord =
+  | EntityRecord
+  | AliasRecord
+  | AliasRemovedRecord
+  | CreatedRecord
+  | MergeRecord
+  | MergeRemovedRecord;
 export type RegistryKind = RegistryRecord["kind"];
 
 export type AnyRecord = LogRecord | RegistryRecord;
@@ -167,15 +210,31 @@ export type MetricDef = {
   tags: string[];
   goal_week: number | null;
   goal_month: number | null;
+  /** Facet names the metric's entities may carry (note property `facets`); absent when the note lists none. */
+  facets?: string[];
   path: string;
 };
 
 export type EntityDef = {
   metric: string;
   kind: string;
+  /** Canonical name. */
   name: string;
+  /** The facet values when the entity has facets, otherwise the declared tags. */
   tags: string[];
+  /**
+   * Every other name that resolves to this entity: declared and learned aliases, and the names
+   * and aliases of the entities merged into it.
+   */
   aliases: string[];
+  description: string | null;
+  /** Facet name -> value; `{}` for a declaration written before facets existed. */
+  facets: Record<string, string>;
+  /**
+   * Set only on a declared entity that is merged into another (as `Registry.entity` returns it):
+   * the canonical name of the entity the merges end at. Such entities are not in `Registry.entities`.
+   */
+  merged_into?: string;
   src: string;
   recorded_at: string;
 };

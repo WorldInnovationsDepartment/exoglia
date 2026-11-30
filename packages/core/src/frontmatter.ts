@@ -131,7 +131,8 @@ function describe(v: unknown): string {
  * absent → the value type's default); `unit` is `min`/`kg`/`kcal` for duration/mass/energy and a
  * free string or absent otherwise; `aliases`/`tags` are a list or a single string (numbers are
  * taken as text, null/absent → empty); `goal_week`/`goal_month` are positive numbers or
- * null/absent; `entity` is a simple key (`^[a-z][a-z0-9_]*$`) or null/absent.
+ * null/absent; `entity` is a simple key (`^[a-z][a-z0-9_]*$`) or null/absent; `facets` is a list
+ * of such keys (kept in the result only when the note has the property).
  * Unknown properties are ignored.
  */
 export function validateMetricProperties(
@@ -182,6 +183,12 @@ export function validateMetricProperties(
   else if (rawEntity !== undefined && rawEntity !== null)
     bad("bad-entity", "entity", `expected an attribute key matching ${ENTITY_KEY_RE.source}, got ${describe(rawEntity)}`);
 
+  // `facets`: the facet names this metric's entities may carry. Kept only when the note has it.
+  const hasFacets = get("facets") !== undefined && get("facets") !== null;
+  const facets = stringList(get("facets"), "facets", bad);
+  for (const f of facets)
+    if (!ENTITY_KEY_RE.test(f)) bad("bad-facets", "facets", `a facet name must match ${ENTITY_KEY_RE.source}, got ${describe(f)}`);
+
   if (problems.length > 0) return { ok: false, problems };
   return {
     ok: true,
@@ -196,6 +203,7 @@ export function validateMetricProperties(
       tags,
       goal_week,
       goal_month,
+      ...(hasFacets ? { facets: [...new Set(facets)] } : {}),
       path,
     },
   };
@@ -339,6 +347,7 @@ export function renderMetricNote(def: MetricDeclaration, date: string): string {
   if (def.goal_week !== null) y.push(`goal_week: ${def.goal_week}`);
   if (def.goal_month !== null) y.push(`goal_month: ${def.goal_month}`);
   if (def.entity !== null) y.push(`entity: ${yamlString(def.entity)}`);
+  if (def.facets !== undefined && def.facets.length > 0) y.push(`facets: ${yamlList(def.facets)}`);
   y.push("---");
   const heading = def.title.replace(/\s+/gu, " ").trim();
   return [

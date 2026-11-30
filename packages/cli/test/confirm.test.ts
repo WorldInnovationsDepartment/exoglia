@@ -247,37 +247,43 @@ describe("pending redelivery", () => {
   });
 });
 
-describe("entities and aliases", () => {
-  test("an unknown exercise under gym.set is proposed as an ENTITY; after confirm the entity record exists and the canonical name is stored", async () => {
+describe("entities and aliases need no confirmation", () => {
+  test("an unknown exercise under gym.set is unresolved (never a metric); with create it is created in the same write as its sets", async () => {
     const v = makeVault();
-    const r = await log(v, { text: "Cable Fly 3x12 20kg", events: [set("Cable Fly", 12, 20), set("Cable Fly", 12, 20), { ...set("Cable Fly", 10, 20), suggest: { tags: ["chest"] } }] });
+    const batch = { text: "Cable Fly 3x12 20kg", events: [set("Cable Fly", 12, 20), set("Cable Fly", 12, 20), set("Cable Fly", 10, 20)] };
+    const r = await log(v, batch);
     expect(r.code).toBe(0);
-    const id = proposalOf(r.stdout);
-    expect(r.stdout).toContain('1. Create exercise "cable fly" under gym.set (tags chest)');
+    expect(r.stdout).toStartWith("Nothing logged: 1 name does not resolve.");
+    expect(r.stdout).toContain('1. exercise "Cable Fly" (gym.set, events 1, 2, 3): no exact or close match. Candidates:');
     expect(r.stdout).not.toContain("Create metric");
-    const c = await v.exo(["confirm", id]);
+    expect(pendingFiles(v)).toEqual([]);
+    batch.events[2] = { ...set("Cable Fly", 10, 20), create: true, suggest: { tags: ["chest"] } } as (typeof batch.events)[number];
+    const c = await log(v, batch);
     expect(c.code).toBe(0);
-    expect(c.stdout).toContain('Created exercise "cable fly" under gym.set');
+    // "Cable Fly" folds like the canonical name, so it is not stored as an alias.
+    expect(c.stdout).toContain('Created exercise "cable fly" under gym.set\n');
     const cap = v.lines(EVENTS)[0]?.id;
     const reg = v.lines(REGISTRY);
     expect(reg.map((x) => x.kind)).toEqual(["entity", "created"]);
     expect(reg[0]).toMatchObject({ metric: "gym.set", entity_kind: "exercise", name: "cable fly", tags: ["chest"], aliases: [], capture: cap });
-    expect(reg[1]).toMatchObject({ what: "entity", metric: "gym.set", entity_kind: "exercise", name: "cable fly", proposal: id, capture: cap });
+    expect(reg[1]).toMatchObject({ what: "entity", metric: "gym.set", entity_kind: "exercise", name: "cable fly", capture: cap });
+    expect(reg[1]).not.toHaveProperty("proposal");
     expect(v.exists("Metrics/gym.cable-fly.md")).toBe(false);
     const evs = v.lines(EVENTS).filter((l) => l.kind === "event");
     expect(evs.map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["cable fly", "cable fly", "cable fly"]);
     expect(evs.map((e) => (e.attrs as Record<string, unknown>).set_index)).toEqual([1, 2, 3]);
+    expect(pendingFiles(v)).toEqual([]);
   });
 
-  test('close match: "bech press" asks about "bench press"; confirm learns an alias; the name then resolves at once', async () => {
+  test('close match: "bech press" is unresolved; the batch sent again with same_as learns the alias; the name then resolves at once', async () => {
     const v = makeVault();
     seedEntities(v, [{ name: "bench press" }]);
     const r = await log(v, { text: "bech press 10x60, 8x70", events: [set("bech press", 10, 60), set("bech press", 8, 70)] });
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('1. "bech press" → did you mean "bench press"? (gym.set exercise)');
+    expect(r.stdout).toContain('1. exercise "bech press" (gym.set, events 1, 2): no exact match, similar names exist. Candidates:\n   - "bench press"');
     expect(r.stdout).not.toContain("2. ");
-    const id = proposalOf(r.stdout);
-    const c = await v.exo(["confirm", id]);
+    expect(pendingFiles(v)).toEqual([]);
+    const c = await log(v, { text: "bech press 10x60, 8x70", events: [{ ...set("bech press", 10, 60), same_as: "bench press" }, set("bech press", 8, 70)] });
     expect(c.code).toBe(0);
     expect(c.stdout).toContain('Learned: "bech press" = "bench press" (gym.set exercise)');
     const cap = v.lines(EVENTS)[0]?.id;
@@ -291,21 +297,19 @@ describe("entities and aliases", () => {
     expect(v.lines(EVENTS).filter((l) => l.kind === "event").map((e) => (e.attrs as Record<string, unknown>).set_index)).toEqual([1, 2, 3]);
   });
 
-  test("same_as: a question, then an alias after confirm; same_as naming nothing is an error", async () => {
+  test("same_as: the alias is written with the events; same_as naming nothing is an error and writes nothing", async () => {
     const v = makeVault();
     seedEntities(v, [{ name: "dumbbell bench press" }]);
     const r = await log(v, { text: "dumbbell press 16x56", events: [{ ...set("dumbbell press", 16, 56), same_as: "dumbbell bench press" }] });
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('1. "dumbbell press" → same as "dumbbell bench press"? (gym.set exercise)');
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
-    expect(c.code).toBe(0);
+    expect(r.stdout).toContain('Learned: "dumbbell press" = "dumbbell bench press" (gym.set exercise)');
     expect(v.lines(REGISTRY)).toEqual([expect.objectContaining({ kind: "alias", alias: "dumbbell press", name: "dumbbell bench press", capture: v.lines(EVENTS)[0]?.id })]);
     expect((await log(v, { text: "dumbbell press 8x68", events: [set("dumbbell press", 8, 68)] })).stdout).toStartWith("Logged 1 event");
 
     const before = vaultState(v);
     const bad = await log(v, { text: "bench press", events: [{ ...set("bench press", 5, 80), same_as: "barbell bench press" }] });
     expect(bad.code).toBe(1);
-    expect(bad.stderr).toContain('event 1: same_as "barbell bench press" does not name an existing exercise of gym.set');
+    expect(bad.stderr).toContain('event 1: same_as "barbell bench press" does not name an existing exercise of gym.set; closest: "dumbbell bench press"');
     expect(vaultState(v)).toEqual(before);
   });
 });

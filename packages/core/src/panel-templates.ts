@@ -69,8 +69,11 @@ function columnName(d: PanelTemplateInput): string {
  * - duration, energy, number: a 12-week bar of the metric's agg per week with the goal line, and a
  *   values panel for the current week;
  * - mass: a 90-day line of the last value per day;
- * - set: sets per week (bar), and the top kg per entity per week (timeseries pivoted by entity)
- *   when the metric has an `entity`;
+ * - set: sets per week (bar), and when the metric has an `entity`: the estimated one-repetition
+ *   maximum per entity per week (Epley, `kg × (1 + reps / 30)`, greatest per week, over sets of 1 to
+ *   12 reps that carry a weight, for the five entities with the most such sets in the range) and the
+ *   top reps per entity per week over sets without a weight (both pivoted by the `entity` column,
+ *   which holds canonical names);
  * - boolean, count: a calendar heatmap and a current-streak values panel.
  */
 export function defaultPanels(d: PanelTemplateInput): string[] {
@@ -107,10 +110,28 @@ export function defaultPanels(d: PanelTemplateInput): string[] {
       ];
       if (d.entity !== null)
         panels.push(
-          block({ type: "timeseries", title: `Top kg per ${d.entity} per week`, range: "12w", unit: "kg" }, [
-            "select week, json_extract(attrs, '$.' || :entity) as series, max(json_extract(attrs, '$.kg')) as top_kg",
+          block({ type: "timeseries", title: `Estimated 1RM per ${d.entity} per week`, range: "12w", unit: "kg" }, [
+            "-- Epley: kg × (1 + reps / 30), sets of 1 to 12 reps with a weight; the 5 entities with most such sets",
+            "with sets as (",
+            "  select week, entity, json_extract(attrs, '$.kg') as kg, json_extract(attrs, '$.reps') as reps",
+            "  from events",
+            `  ${WHERE_RANGE}`,
+            "    and json_extract(attrs, '$.kg') > 0 and json_extract(attrs, '$.reps') between 1 and 12",
+            "),",
+            "top as (",
+            "  select entity from sets group by entity order by count(*) desc, entity limit 5",
+            ")",
+            "select week, entity as series, round(max(kg * (1 + reps / 30.0)), 1) as e1rm",
+            "from sets",
+            "where entity in (select entity from top)",
+            "group by week, series",
+            "order by week, series",
+          ]),
+          block({ type: "timeseries", title: `Top reps per ${d.entity} per week, no weight`, range: "12w", unit: "reps" }, [
+            "select week, entity as series, max(json_extract(attrs, '$.reps')) as top_reps",
             "from events",
-            `${WHERE_RANGE} and json_extract(attrs, '$.kg') is not null`,
+            `${WHERE_RANGE} and coalesce(json_extract(attrs, '$.kg'), 0) = 0`,
+            "  and json_extract(attrs, '$.reps') is not null",
             "group by week, series",
             "order by week, series",
           ]),

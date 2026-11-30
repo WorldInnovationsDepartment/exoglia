@@ -22,8 +22,8 @@ sample vault in `fixtures/vault/`, so the commands and the output shown are what
 - [Records](#records)
 - [Metric notes](#metric-notes)
 - [Name resolution](#name-resolution)
-- [Commands](#commands): `log`, `confirm`, `undo`, `fix`, `query`, `status`, `check`, `hooks install`,
-  `metrics`, `entities`, `import wetware`, `panel`, `panels fill`
+- [Commands](#commands): `log`, `confirm`, `undo`, `fix`, `alias`, `entity`, `query`, `status`, `check`,
+  `hooks install`, `metrics`, `entities`, `import wetware`, `panel`, `panels fill`
 - [Locking and sync](#locking-and-sync)
 - [When something goes wrong](#when-something-goes-wrong)
 - [The vault's sync script](#the-vaults-sync-script)
@@ -334,10 +334,12 @@ For metrics of value type `set`, the tool assigns:
 
 | kind | required | optional |
 |---|---|---|
-| `entity` | `id` `recorded_at` `src` `metric` `entity_kind` `name` `tags` `aliases` | `capture` |
+| `entity` | `id` `recorded_at` `src` `metric` `entity_kind` `name` `tags` `aliases` | `description` `facets` `replaces` `capture` |
 | `alias` | `id` `recorded_at` `src` `alias` `metric` | `entity_kind` `name` `capture` |
 | `alias-removed` | `id` `recorded_at` `src` `alias` `metric` | `entity_kind` `name` `capture` |
-| `created` | `id` `recorded_at` `src` `what` `metric` `proposal` `capture` | `entity_kind` `name` |
+| `created` | `id` `recorded_at` `src` `what` `metric` `capture` | `proposal` (required for a metric) `entity_kind` `name` |
+| `merge` | `id` `recorded_at` `src` `metric` `entity_kind` `from` `into` | `capture` |
+| `merge-removed` | `id` `recorded_at` `src` `metric` `entity_kind` `from` | `into` `capture` |
 
 - An entity is a thing logged repeatedly under one metric: an exercise under `gym.set`, a book
   under `habit.read`, a food item under `food.meal`. `entity_kind` is the attribute key that holds
@@ -347,26 +349,41 @@ For metrics of value type `set`, the tool assigns:
 - `alias` with `entity_kind` + `name` targets that entity; without them it targets the metric.
   `entity_kind` and `name` must appear together in `alias`, `alias-removed` and `created`
   records; one without the other is invalid.
+- `description` is a short text that tells an entity apart from its neighbours. `facets` is an
+  object of facet name to one text value (`{"equipment":"dumbbell","muscle":"chest","movement":"push"}`);
+  the facet names an entity may carry are listed by its metric note (`facets: [equipment, muscle,
+  movement]`). A facet the note does not list is ignored and reported (`unknown-facet`). `tags` is
+  still written (the facet values, or `[]`) so that older readers keep the line.
+- `merge` says that entity `from` now is entity `into` (same metric and kind; names folded). From
+  then on every name of `from` resolves to `into`, and the views show its events under `into`'s
+  canonical name; no event line changes. Merges chain (A into B into C ends at C). `merge-removed`
+  withdraws the merge of `from`. A rename is a new declaration plus a merge of the old name into it.
+- `entity.replaces` is the id of the declaration the new one redeclares on purpose; `exo entity set` and `exo entity rename` fill it with the declaration in effect. The registry reports no `entity-conflict` between a declaration and what it replaces, directly or through a chain. Old lines without it stay valid.
 - `created.what` is `metric` or `entity` (an entity creation carries `entity_kind` and `name`).
-  `created.proposal` is the ULID of the confirmed proposal; `created.capture` is the capture of the
-  `exo confirm` that made it.
+  `created.capture` is the capture of the write that made it. `created.proposal` is the ULID of the
+  confirmed proposal: always present for a metric; for an entity only when it was created together
+  with a new metric by `exo confirm` (an entity created by a batch hint names only its capture).
 - Merge rule: entity declarations merge by (`metric`, `entity_kind`, folded `name`); the record with
   the greatest `id` wins. Learned aliases are added to the winner: the registry takes the greatest
   `alias` id and the greatest `alias-removed` id for each alias and target, whatever the order of the
   records, and the alias is in effect when the `alias` id is the greater. The tool mints the ids of
   new `alias`, `alias-removed` and `entity` records to sort after the records they must override, so
-  a clone whose clock is behind still gets its answer applied.
+  a clone whose clock is behind still gets its answer applied. A merge is in effect while the
+  greatest `merge` id of its `from` is greater than the greatest `merge-removed` id of that `from`.
 - Conflicts are reported by `exo check` (and on stderr by `metrics` and `entities`), never fatal,
   and never block logging of unrelated names. All are warnings:
 
   | code | meaning |
   |---|---|
   | `alias-conflict` | a folded name (id, title, alias or learned alias) names two different metrics, or two different entities of one metric; the name then asks instead of resolving |
-  | `entity-conflict` | the same entity declared by different writers with different tags, or under different kinds; the later declaration wins |
+  | `entity-conflict` | the same entity declared by different writers with different tags or facets (unless the later declaration `replaces` the earlier one), or under different kinds; the later declaration wins |
   | `entity-kind-mismatch` | an entity whose kind differs from the `entity:` key of its metric |
   | `unknown-entity` | a learned alias that targets an entity nobody declared |
   | `duplicate-metric` | two notes declare the same metric id; the note named `<metric>.md` (else the first by path) is used |
   | `file-name-mismatch` | a metric note whose file name is not `<metric>.md` |
+  | `unknown-facet` | an entity declaration carries a facet its metric note does not list; the facet is ignored |
+  | `merge-undeclared` | a merge whose source or target is not declared; the merge is ignored |
+  | `merge-cycle` | merges in effect that form a cycle; the one with the greatest id is ignored on every clone |
 
   A metric's unit cannot conflict between writers, because the unit lives only in the note: two
   different units can only meet through two notes declaring the same id (`duplicate-metric`).
@@ -391,6 +408,7 @@ aliases: [boxing, boxing]
 goal_week: 210         # optional
 goal_month: 900        # optional
 entity: exercise       # optional: the attrs key that names an entity (gym.set → exercise)
+facets: [equipment, muscle, movement]  # optional: the facet names its entities may carry
 ---
 ```
 
@@ -399,7 +417,8 @@ entity: exercise       # optional: the attrs key that names an entity (gym.set �
 - `metric` and `value_type` are required. `title` defaults to the metric id. `agg` defaults by value
   type: `sum` for `duration`, `energy`, `count` and `number`; `last` for `mass`; `count` for
   `boolean` and `set`. `aliases` and `tags` take a list or one string. `goal_week` and
-  `goal_month` are positive numbers. `entity` matches `^[a-z][a-z0-9_]*$`. Other properties are
+  `goal_month` are positive numbers. `entity` and each name in `facets` match `^[a-z][a-z0-9_]*$`;
+  a note without `facets` lets its entities carry none. Other properties are
   ignored. An invalid metric note is an error in `exo check`, and its metric does not exist for
   every other command.
 - Metric ids match `^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9_-]*)+$`.
@@ -438,19 +457,28 @@ Deterministic, never done by a language model.
   whitespace collapsed and trimmed.
 - Scope for a metric name: every metric id, `title` and alias (from notes and learned aliases).
   Scope for an entity name under a metric: every entity `name` and alias of that metric.
-- **exact**: the folded name equals a folded candidate of exactly one target. Resolves at once.
-  When several targets match exactly, the best rank wins (id or name, then title, then declared
-  alias, then learned alias). Targets that still tie resolve to the one that has a learned alias in
-  effect for exactly that name, when only one has; otherwise the result is a question that names
-  all of them. Confirming such a question records the alias and, in the same write, an
-  `alias-removed` for every learned alias of that name that points elsewhere, so the answer holds on
-  every clone.
+- **exact**: the folded name equals a folded candidate of exactly one target. Resolves at once,
+  following merges to the entity they end at. When several targets match exactly, the best rank
+  wins (id or name, then title, then declared alias, then learned alias). Targets that still tie
+  resolve to the one that has a learned alias in effect for exactly that name, when only one has;
+  otherwise the name is **unresolved** and its candidates are all of them. A `same_as` hint for
+  such a name records the alias and, in the same write, an `alias-removed` for every learned alias
+  of that name that points elsewhere, so the answer holds on every clone.
 - **close**: best score ≥ 0.8, where score = max(1 − levenshtein/maxLength, token Jaccard) on folded
-  strings. Returns a question naming the best candidate (ties: canonical name order).
-- **none**: returns a creation proposal with a suggested declaration.
+  strings. Never resolved by the tool: the name is **unresolved**, with the close matches first
+  among its candidates.
+- **none**: an entity name is **unresolved** with every entity of its metric as candidates; a metric
+  name gets a creation proposal for a new metric (`exo confirm`).
+- Candidates of an unresolved entity name: the close matches (best first), then the entities that
+  share a word with it (a misspelt word counts from a ratio of 0.75: `bech press` ranks both
+  `barbell bench press` and `dumbbell bench press` here, best first), then every other entity of the
+  metric by name, each with its description, facets and other names. The ranking never resolves
+  anything; only a hint in the batch (`same_as`, `create`) does.
 - A name with no letter or digit is rejected (`bad-name`).
 - A value in `metric` that no note declares is resolved like a `name` (exact id, title or alias,
   then close, then none).
+- A metric without `entity` in its note has no vocabulary: its attributes are stored as given and
+  never resolved.
 
 ## Commands
 
@@ -466,7 +494,7 @@ exo [--vault <path>] [--json] <command> [args]
 | `--version` | `exo <version>` |
 
 Global options are recognised anywhere before a literal `--`. Exit codes: `0` done (including
-"pending", "duplicate" and a reading command that found warnings), `1` invalid input, invalid
+"unresolved", "pending", "duplicate" and a reading command that found warnings), `1` invalid input, invalid
 arguments or a failed check, `2` environment problem (no or invalid writer id, not a vault or not a
 git work tree, bad `EXO_NOW`, lock timeout, git unusable, a repository state that a write refuses) and any internal error.
 
@@ -491,12 +519,14 @@ exo --json --vault /nonexistent status # exit 2
 {"status":"error","error":"environment","message":"--vault /nonexistent: not a directory","code":"not-a-vault"}
 ```
 
-Writing commands (`log`, `confirm`, `undo`, `fix`, `import`) need a writer id (except `import`),
+Writing commands (`log`, `confirm`, `undo`, `fix`, `alias`, `entity`, `import`) need a writer id (except `import`),
 take the clone's lock, and finish with commit and sync (see [Locking and sync](#locking-and-sync));
 their JSON results carry `"sync":{"pushed":bool,"reason":null|"<reason>","detail":"…"}`. Commit
 messages are `metrics: log 2 gym.set, 1 sport.boxing (capture <id>)`,
 `metrics: confirm <proposal>, log … (capture <id>)`, `metrics: undo <capture> (N events)`,
-`metrics: fix <event>`, `metrics: import wetware (16 events, 2 entities, 1 new metric)` and, for a
+`metrics: delete N events`, `metrics: fix <event>`, `metrics: alias "<alias>" = "<name>"`,
+`metrics: withdraw alias "<alias>" of <metric>`, `metrics: merge "<from>" into "<into>" (<metric>)`,
+`metrics: unmerge …`, `metrics: rename "<old>" to "<new>" (<metric>)`, `metrics: redeclare "<name>" (<metric>)`, `metrics: import wetware (16 events, 2 entities, 1 new metric)` and, for a
 write that had nothing new to write, `metrics: commit records left uncommitted by an earlier write`. A
 writing command run in a clone without a writer id exits 2 (`exo log` before it reads stdin):
 
@@ -510,7 +540,7 @@ exo: No writer id configured for this clone; refusing to write. Set it once per 
 ```
 
 **Refused before writing.** Right after taking the lock, `log` (not `--dry-run`), `confirm`, `undo`,
-`fix` and `import` (not `--dry-run`) check the repository and exit 2, writing nothing, when
+`fix`, `alias`, `entity` and `import` (not `--dry-run`) check the repository and exit 2, writing nothing, when
 
 | code | the problem |
 |---|---|
@@ -592,34 +622,37 @@ Reads one JSON batch on stdin: the user's message and the events extracted from 
 
 | event field | |
 |---|---|
-| `metric` | a metric id. Exactly one of `metric` and `name` is required. A declared id is used as is. Any other value is resolved like a `name` (exact id, title or alias; a close match asks `"sport.boxin" → did you mean sport.boxing? (metric)`); if nothing is close it is a proposal for a new metric when it is a valid id |
+| `metric` | a metric id. Exactly one of `metric` and `name` is required. A declared id is used as is. Any other value is resolved like a `name` (exact id, title or alias; a close match such as `sport.boxin` is returned as unresolved, `sport.boxing` first among the candidates); if nothing is close it is a proposal for a new metric when it is a valid id |
 | `name` | a free-form name, resolved against metric ids, titles and aliases |
 | `value`, `unit` | the quantity and its unit. A value without a unit is taken in the metric's own unit |
-| `attrs` | object. For a metric that declares `entity`, the value of that attribute is resolved like a name and replaced by the canonical entity name; events without that attribute are stored as they are |
+| `attrs` | object. For a metric that declares `entity`, the value of that attribute is resolved like a name and replaced by the canonical entity name (merges followed); events without that attribute are stored as they are |
 | `at` | an instant with `Z`/offset, a local `YYYY-MM-DDTHH:MM[:SS]` in `tz`, or a date `YYYY-MM-DD` (12:00 local). Omitted: the time of the `exo log` call (`EXO_NOW` or the clock). It must lie between 2000-01-01 and two days after now (`at-out-of-range`) |
-| `same_as` | string: "the unresolved name in this event means this existing metric or entity". Turns a creation into a question |
-| `create` | boolean. With `true`, a name in this event that does not resolve exactly is not compared with look-alikes: it goes straight to a creation proposal (still confirmed with `exo confirm`). Nothing changes for a name that resolves exactly. It is the user's answer "no, it is new" to a did-you-mean question. `create` together with `same_as` is an error (`create-and-same-as`) |
-| `suggest` | object: the declaration to propose if something must be created. For a metric: `metric`, `title`, `value_type`, `unit`, `agg`, `entity` (strings), `aliases` (list of strings). For an entity: `tags`, `aliases`. Without `suggest.metric` the id of a new metric is `misc.<slug of the name>`, so a name with no Latin letters or digits needs one. Value type and unit are inferred from the event's unit (`min` gives duration/min; no unit and no value gives a boolean) |
+| `same_as` | string: "the unresolved name in this event (the metric name, else the entity) means this existing metric or entity". Applied in the same write as the events: an `alias` record is appended and the name resolves exactly from then on. A `same_as` that names nothing existing is an error listing the closest entities (`unknown-same-as`); one that contradicts what the name already means is `same-as-mismatch`. A hint applies to every event of the batch that uses the same name |
+| `create` | boolean. With `true`, a name in this event that does not resolve exactly is new. A new **entity** is created in the same write: an `entity` record (canonical name `suggest.name` or the name as written, `description`, `facets`, `tags` from `suggest`, the name as written as its alias) and a `created` record that names the capture. A new **metric** is proposed and confirmed with `exo confirm`. Nothing changes for a name that resolves exactly. A name that only looks like an existing one is refused (`look-alike-name`), and so is a `suggest.name` that already names an entity (`name-taken`). `create` together with `same_as` is an error (`create-and-same-as`) |
+| `suggest` | object: the declaration of something new. For a metric: `metric`, `title`, `value_type`, `unit`, `agg`, `entity` (strings), `aliases` (list of strings). For an entity (with `create`): `name` (the canonical name), `description`, `facets` (object of facet name to one text value; only facets the metric note lists), `tags`, `aliases`. Without `suggest.metric` the id of a new metric is `misc.<slug of the name>`, so a name with no Latin letters or digits needs one. Value type and unit are inferred from the event's unit (`min` gives duration/min; no unit and no value gives a boolean). `suggest.name`, `description` or `facets` without `create` is an error (`suggest-without-create`) |
 
 The batch is checked strictly: an unknown field, at the top level, in an event or in `suggest`, is an
 error. `null` counts as absent for `dedupe`, `tz`, `metric`, `name`, `value`, `unit`, `at`, `same_as`,
 `create` and `suggest`; `attrs` must be an object when present. Standard input must be valid UTF-8 (`invalid-utf8`); a name with no letter or digit is `bad-name`.
 Every problem of the batch is collected and listed together, with the event number (1-based) and the field.
 
-Outcomes, in this order of precedence: any error gives `error`; otherwise anything that needs the
-user gives `pending`; otherwise a batch whose events are all already in the log gives `duplicate`;
-otherwise `logged`.
+Outcomes, in this order of precedence: any error gives `error`; otherwise a name without an exact
+match and without a hint gives `unresolved`; otherwise a new metric gives `pending`; otherwise a
+batch whose events are all already in the log gives `duplicate`; otherwise `logged`.
 
 | status | exit | written |
 |---|---|---|
-| `logged` | 0 | capture + all events in ONE append to the writer's event file, then commit and sync |
+| `logged` | 0 | capture + all events in ONE append to the writer's event file, and the registry records the hints teach (aliases, new entities) in the same write, then commit and sync |
 | `dry_run` | 0 | `--dry-run` of a batch that would be logged. Nothing |
-| `pending` | 0 | nothing in the vault. A close match, a `same_as` or something new needs the user's yes. The batch is parked under `<git-dir>/exo/pending/<proposal-id>.json` for 24 h. With `--dry-run` nothing is parked and no proposal id exists |
+| `unresolved` | 0 | nothing, and nothing is parked. Every name without an exact match and without a hint, once, with its candidates. The agent decides and sends the same batch again with a hint on its events; the user is not asked |
+| `pending` | 0 | nothing in the vault. A new metric needs the user's yes. The batch is parked under `<git-dir>/exo/pending/<proposal-id>.json` for 24 h. With `--dry-run` nothing is parked and no proposal id exists |
 | `duplicate` | 0 | nothing |
 | `error` | 1 | nothing |
 
 A dry run does every check, including the ones that need the vault, and prints what it would store.
-Registry records and metric notes are never written by `exo log`; only `exo confirm` creates things.
+`exo log` writes registry records only for what the batch's hints teach, in the same write as the
+events (if the events cannot be appended, the registry lines of the write are taken back). It never
+writes a metric note: only `exo confirm` creates a metric.
 
 ```sh example writes
 exo --vault /tmp/exo-demo log --dry-run <<'EOF'
@@ -649,8 +682,11 @@ sport.boxing · 2026-11-22
 hours of boxing is stored as 90 minutes, 180 lb as 81.647 kg, 1,000 kg is rejected.
 
 **Logged.** Text output (agents relay it as is). Sets are grouped by metric and day in order of
-first appearance, then by entity; bodyweight sets print as `10×BW`. The last line is `Synced.`,
-`Nothing to commit.` or `Stored locally; push pending (<reason>).`
+first appearance, then by canonical entity name; bodyweight sets print as `10×BW`. After the groups
+comes one line per thing the hints taught (`Learned: "<alias>" = "<name>" (<metric> <kind>)`,
+`Learned: "<alias>" = <metric>`, `Created <kind> "<name>" under <metric> (<facets>); "<words>" now
+means it`, `Forgot: …` for a learned alias an ambiguous name's hint withdrew). The last line is
+`Synced.`, `Nothing to commit.` or `Stored locally; push pending (<reason>).`
 
 ```sh example writes
 exo --vault /tmp/exo-demo log <<'EOF'
@@ -686,9 +722,12 @@ Stored locally; push pending (no-sync).
 With `--json`:
 
 ```json
-{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-22","ts":"2026-11-22T10:00:00.000Z","value":90,"attrs":{}}],"skipped_duplicates":0,"summary":"Logged 1 event · …","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
+{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-22","ts":"2026-11-22T10:00:00.000Z","value":90,"attrs":{}}],"skipped_duplicates":0,"learned":[],"created":[],"forgotten":[],"summary":"Logged 1 event · …","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
 ```
 
+`learned` lists `{"alias","metric","entity_kind"?,"name"?,"events":[…]}` per alias the hints taught,
+`created` lists `{"metric","entity_kind","name","description","facets","aliases","events":[…]}` per
+new entity, `forgotten` lists `{"alias","metric","entity_kind"?,"name"?}` per withdrawn learned alias.
 `dry_run` has the same shape with `"capture":null`, `"id":null` in every event and no `sync`.
 `duplicate` is `{"status":"duplicate","message":"…"}`.
 
@@ -723,17 +762,69 @@ Undo: exo undo <id>
 Stored locally; push pending (no-sync).
 ```
 
-**Pending.** A close match, a `same_as`, an unknown entity or an unknown name stops the whole batch;
-nothing is logged and the output lists numbered questions and proposals:
+**Unresolved.** An entity name (or metric name) without an exact match stops the whole batch:
+nothing is logged or parked, and the answer lists every such name once, with its candidates. The
+agent decides what each name means and sends the same batch again with a hint on its events;
+the user is not asked:
+
+```sh example writes
+exo --vault /tmp/exo-demo log <<'EOF'
+{"text": "pull-ups 10; dips 8", "events": [{"metric": "gym.set", "attrs": {"exercise": "pull-ups", "reps": 10}}, {"metric": "gym.set", "attrs": {"exercise": "dips", "reps": 8}}]}
+EOF
+exo --vault /tmp/exo-demo log <<'EOF'
+{
+  "text": "pull-ups 10; dips 8",
+  "events": [
+    {"metric": "gym.set", "attrs": {"exercise": "pull-ups", "reps": 10}, "same_as": "pull-up"},
+    {"metric": "gym.set", "attrs": {"exercise": "dips", "reps": 8}, "create": true,
+     "suggest": {"name": "dip", "description": "push-up between parallel bars", "tags": ["chest", "push"]}}
+  ]
+}
+EOF
+```
+
+```text normalized
+Nothing logged: 2 names do not resolve. Decide what each means from the candidates and send the same batch again with a hint on its events; do not ask the user.
+1. exercise "pull-ups" (gym.set, event 1): no exact match, similar names exist. Candidates:
+   - "pull-up"
+   - "dumbbell bench press"; also "dumbbell press"
+   - "cable pull vertical"
+2. exercise "dips" (gym.set, event 2): no exact or close match. Candidates:
+   - "dumbbell bench press"; also "dumbbell press"
+   - "pull-up"
+   - "cable pull vertical"
+Hint for an existing one: "same_as": "<candidate name or metric id>". For a new entity: "create": true, "suggest": {"name": "<English canonical name>", "description": "...", "facets": {...}}. For a new metric: "create": true (it is proposed for confirmation).
+Logged 2 events · capture <id>
+gym.set · 2026-11-23
+  pull-up: 10×BW
+  dip: 8×BW
+Learned: "pull-ups" = "pull-up" (gym.set exercise)
+Created exercise "dip" under gym.set; "dips" now means it
+Undo: exo undo <id>
+Stored locally; push pending (no-sync).
+```
+
+The `reason` of an unresolved name is `close` (similar names exist), `ambiguous` (it names more
+than one target exactly) or `unknown`. With `--json` (the shape the agent reads):
+
+```json
+{"status":"unresolved","unresolved":[{"kind":"entity","events":[1],"name":"bech press","metric":"gym.set","entity_kind":"exercise","reason":"unknown","candidates":[{"name":"dumbbell bench press","kind":"exercise","description":null,"facets":{},"aliases":["dumbbell press"],"score":0.6,"matched":"dumbbell bench press"},{"name":"pull-up","kind":"exercise","description":null,"facets":{},"aliases":[]}]}],"message":"…"}
+```
+
+A metric name is `{"kind":"metric","events":[…],"name":"…","reason":"close"|"ambiguous","candidates":[{"metric","title","value_type","unit","aliases","score"?,"matched"?}]}`.
+`score` and `matched` are present for the candidates ranked by similarity. With `--dry-run` the
+object also has `"dry_run":true`.
+
+**Pending.** Only a new metric asks the user: the batch is parked and the output lists the
+proposals:
 
 ```sh example writes
 exo --vault /tmp/exo-demo log <<'EOF'
 {
-  "text": "pull-ups 10; dips 8; sparring 40 min",
+  "text": "pull-up 10; sparring 40 min",
   "dedupe": "tg:42:3002",
   "events": [
-    {"metric": "gym.set", "attrs": {"exercise": "pull-ups", "reps": 10}},
-    {"metric": "gym.set", "attrs": {"exercise": "dips", "reps": 8}, "suggest": {"tags": ["chest", "push"]}},
+    {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}},
     {"name": "sparring", "value": 40, "unit": "min", "suggest": {"metric": "sport.sparring", "title": "Sparring"}}
   ]
 }
@@ -742,30 +833,18 @@ EOF
 
 ```text normalized
 Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
-1. "pull-ups" → did you mean "pull-up"? (gym.set exercise)
-2. Create exercise "dips" under gym.set (tags chest, push)
-3. Create metric sport.sparring: duration in min, sum, alias "sparring"
+1. Create metric sport.sparring: duration in min, sum, alias "sparring"
 Ask the user once. If they agree: exo confirm <id>
-Otherwise resend the batch with corrections.
+If they say it is an existing metric, resend the batch with "same_as": "<metric id>" on its events.
 ```
 
-The question kinds (`decisions[].kind` in JSON):
-
-| kind | text | meaning |
-|---|---|---|
-| `alias` with `reason: "close"` | `"pull-ups" → did you mean "pull-up"? (gym.set exercise)` | a close match for an entity (`(metric)` for a metric name) |
-| `alias` with `reason: "same_as"` | `"pull" → same as "cable pull vertical"? (gym.set exercise)` | the batch said what the name means |
-| `alias`, name matches several targets exactly | `"press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?` | an ambiguous name. Three or more read `matches "a", "b" and "c"`; metrics are written unquoted. The decision's `candidates` (JSON) lists them all |
-| `create_entity` | `Create exercise "dips" under gym.set (tags chest, push)` | a new entity |
-| `create_metric` | `Create metric sport.sparring: duration in min, sum, alias "sparring"` | a new metric |
-
 JSON: `{"status":"pending","proposal":"<id>","expires_at":"<instant>","decisions":[…],"message":"…"}`;
-each decision has `kind`, `events` (the 1-based numbers of the events it concerns) and `question`
-(the text above) next to its own fields (`alias`, `metric`, `entity_kind`, `name`, `reason`, `candidates`, `tags`,
-`aliases`, `def` for a new metric). With `--dry-run` the text starts `Dry run: nothing was stored and
-nothing was parked.`, then `Confirmation would be needed:`, and the JSON has `"proposal":null`,
-`"expires_at":null` and `"dry_run":true`. Several events asking for the same thing are one question;
-two events that ask for conflicting things (the same name mapped two ways) are an error.
+each decision is `{"kind":"create_metric","events":[…],"name","metric","def","input","question"}`.
+With `--dry-run` the text starts `Dry run: nothing was stored and nothing was parked.`, then
+`Confirmation would be needed:`, and the JSON has `"proposal":null`, `"expires_at":null` and
+`"dry_run":true`. Several events asking for the same metric are one question; two events that
+want conflicting things (the same name mapped two ways) are an error (`conflicting-decision`,
+`conflicting-hint`).
 
 Sending the same message again with the same `dedupe` returns the unanswered proposal when the batch
 and the questions are identical; sent corrected, it replaces the parked proposal (the old one is
@@ -775,51 +854,38 @@ proposal), or, if its names now resolve, it is logged at the current time under 
 `exo log` completes a parked proposal only when an `exo confirm` of it was under way and was
 interrupted; it then does what `exo confirm` would do and prints the same output.
 
-The answer "no, it is new" to a did-you-mean question is `"create": true` on that event. The
-look-alike `pull-up` is not offered; the new exercise is proposed:
-
-```sh example writes
-exo --vault /tmp/exo-demo log <<'EOF'
-{"text": "pull-ups 10", "events": [{"metric": "gym.set", "attrs": {"exercise": "pull-ups", "reps": 10}, "create": true}]}
-EOF
-```
-
-```text normalized
-Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
-1. Create exercise "pull-ups" under gym.set
-Ask the user once. If they agree: exo confirm <id>
-Otherwise resend the batch with corrections.
-```
-
-A name that two exercises share is a question that names both. Here another clone has declared
-the alias `press` for two exercises (the file is written by hand for the example); confirming
-records the answer, and the next `press` resolves to `bench press` without asking:
+A name that two exercises share is unresolved with both as candidates. Here another clone has
+declared the alias `press` for two exercises (the file is written by hand for the example); the
+hint records the answer, and the next `press` resolves to `bench press` at once:
 
 ```sh example writes
 cat >> /tmp/exo-demo/Metrics/registry/other.jsonl <<'EOF'
 {"kind":"entity","id":"01M83XJ880AAAAAAAAAAAAAAA1","recorded_at":"2026-11-20T10:00:00.000Z","src":"other","metric":"gym.set","entity_kind":"exercise","name":"bench press","tags":["chest"],"aliases":["press"]}
 {"kind":"entity","id":"01M83XJ880AAAAAAAAAAAAAAA2","recorded_at":"2026-11-20T10:00:00.000Z","src":"other","metric":"gym.set","entity_kind":"exercise","name":"overhead press","tags":["shoulders"],"aliases":["press"]}
 EOF
-exo --vault /tmp/exo-demo log 2>/dev/null <<'EOF'
+exo --vault /tmp/exo-demo log 2>/dev/null <<'EOF' | head -4
 {"text": "press 8x40", "events": [{"metric": "gym.set", "attrs": {"exercise": "press", "reps": 8, "kg": 40}}]}
 EOF
-exo --vault /tmp/exo-demo confirm <proposal-id> | head -3
+exo --vault /tmp/exo-demo log 2>/dev/null <<'EOF' | head -4
+{"text": "press 8x40", "events": [{"metric": "gym.set", "attrs": {"exercise": "press", "reps": 8, "kg": 40}, "same_as": "bench press"}]}
+EOF
 exo --vault /tmp/exo-demo log <<'EOF'
-{"text": "press 8x40", "events": [{"metric": "gym.set", "attrs": {"exercise": "press", "reps": 8, "kg": 40}}]}
+{"text": "press 8x45", "events": [{"metric": "gym.set", "attrs": {"exercise": "press", "reps": 8, "kg": 45}}]}
 EOF
 ```
 
 ```text normalized
-Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
-1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?
-Ask the user once. If they agree: exo confirm <id>
-Otherwise resend the batch with corrections.
+Nothing logged: 1 name does not resolve. Decide what each means from the candidates and send the same batch again with a hint on its events; do not ask the user.
+1. exercise "press" (gym.set, event 1): it names more than one. Candidates:
+   - "bench press"; also "press"
+   - "overhead press"; also "press"
 Logged 1 event · capture <id>
 gym.set · 2026-11-23
   bench press: 8×40 kg
+Learned: "press" = "bench press" (gym.set exercise)
 Logged 1 event · capture <id>
 gym.set · 2026-11-23
-  bench press: 8×40 kg
+  bench press: 8×45 kg
 Undo: exo undo <id>
 Stored locally; push pending (no-sync).
 ```
@@ -849,19 +915,20 @@ Nothing logged: the batch has 5 problems.
 - event 3: give either "metric" or "name", not both
 ```
 
-Other batch errors worth knowing: a name proposed for creation that only looks like an existing one
+Other batch errors worth knowing: a name to create that only looks like an existing one
 (`look-alike-name`: a Cyrillic letter in place of a Latin one, a hyphen instead of a space, trailing
 punctuation), for example `"pull up"` with `"create": true` next to `pull-up`:
 
 ```
-- event 1: cannot propose a new exercise "pull up" under gym.set: "pull up" looks like the existing exercise "pull-up" but is not the same name; if it is the same thing, send "same_as": "pull-up"; if not, use a visibly different name
+- event 1: cannot create exercise "pull up" under gym.set: "pull up" looks like the existing exercise "pull-up" but is not the same name; if it is the same thing, send "same_as": "pull-up"; if not, use a visibly different name
 ```
 
 a word that mixes Latin letters with Cyrillic or Greek ones (`mixed-script-name`; words wholly in one
-alphabet are fine in any combination): `event 1: cannot propose a new exercise "rоw" under gym.set: the word "rоw" in "rоw" mixes Latin with Cyrillic or Greek letters (the letter "о" is Cyrillic); retype the word in one alphabet`;
+alphabet are fine in any combination): `event 1: cannot create exercise "rоw" under gym.set: the word "rоw" in "rоw" mixes Latin with Cyrillic or Greek letters (the letter "о" is Cyrillic); retype the word in one alphabet`;
+a `suggest.name` that already names an entity (`name-taken`: `event 1: cannot create exercise "pull-up" under gym.set: the name already names the exercise "pull-up"; send "same_as" with it instead of "create"`);
 and a `same_as` that contradicts what the name already means (`same-as-mismatch`); the message says
-which capture taught the current meaning and that undoing it (`exo undo <that capture>`) changes
-the answer.
+which learned alias gives the current meaning and how to withdraw it (`exo alias rm`, or
+`exo undo <the capture that taught it>`).
 
 With `--json` the object goes to stdout:
 `{"status":"error","errors":[{"event":2,"field":"attrs.reps","code":"out-of-range","message":"…"}]}`
@@ -871,14 +938,15 @@ With `--json` the object goes to stdout:
 
 Applies a parked batch: re-validates it against the vault as it is now, writes new metric notes,
 appends registry records, then the capture and the events, in one locked section and one commit.
-Nothing else can create a metric or entity. It writes, in this order: the note `Metrics/<metric>.md` and a `created` record (`what: metric`) for
-each new metric; then, in the order of the questions, `entity` + `created` (`what: entity`) for each
-new entity and `alias` for each confirmed close match or `same_as` (an alias that already resolves
-is skipped).
+Nothing else can create a metric. It writes, in this order: the note `Metrics/<metric>.md` and a
+`created` record (`what: metric`) for each new metric; then what the batch itself teaches, as
+`exo log` would: an `entity` + `created` (`what: entity`) for each entity named under a new metric
+(it has no other entity to mean) or marked `create`, and an `alias` for each `same_as`.
 
-All of them, and the capture, carry the capture id of this confirmation, and `created` carries the
-proposal id. A confirmation that answers an ambiguous question also appends an `alias-removed` for
-every learned alias of that name that points at another target.
+All of them, and the capture, carry the capture id of this confirmation, and every `created` record
+carries the proposal id. A `same_as` for an ambiguous name also appends an `alias-removed` for every
+learned alias of that name that points at another target. A file parked by an older version that
+still holds questions about entities or aliases is rejected as stale; send the batch again.
 
 The capture id is fixed when `exo log` parks the batch, so `exo confirm` is resumable: after an
 interrupted run, a second confirm writes only what is missing and commits everything; after
@@ -890,50 +958,36 @@ is the time of the confirmation.
 ```sh example writes
 exo --vault /tmp/exo-demo log <<'EOF'
 {
-  "text": "pull-ups 10; dips 8; sparring 40 min",
+  "text": "pull-up 10; sparring 40 min with Igor",
   "events": [
-    {"metric": "gym.set", "attrs": {"exercise": "pull-ups", "reps": 10}},
-    {"metric": "gym.set", "attrs": {"exercise": "dips", "reps": 8}, "suggest": {"tags": ["chest", "push"]}},
+    {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}},
     {"name": "sparring", "value": 40, "unit": "min", "suggest": {"metric": "sport.sparring", "title": "Sparring"}}
   ]
 }
 EOF
 exo --vault /tmp/exo-demo confirm <proposal-id>
 exo --vault /tmp/exo-demo confirm <proposal-id>
-exo --vault /tmp/exo-demo entities --metric gym.set
 ```
 
 ```text normalized
 Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
-1. "pull-ups" → did you mean "pull-up"? (gym.set exercise)
-2. Create exercise "dips" under gym.set (tags chest, push)
-3. Create metric sport.sparring: duration in min, sum, alias "sparring"
+1. Create metric sport.sparring: duration in min, sum, alias "sparring"
 Ask the user once. If they agree: exo confirm <id>
-Otherwise resend the batch with corrections.
-Logged 3 events · capture <id>
+If they say it is an existing metric, resend the batch with "same_as": "<metric id>" on its events.
+Logged 2 events · capture <id>
 gym.set · 2026-11-23
   pull-up: 10×BW
-  dips: 8×BW
 sport.sparring · 2026-11-23
   40 min
 Created metric sport.sparring (Metrics/sport.sparring.md)
-Learned: "pull-ups" = "pull-up" (gym.set exercise)
-Created exercise "dips" under gym.set
 Undo: exo undo <id>
 Stored locally; push pending (no-sync).
-Already logged: all 3 entries of this message are in the log (capture <id>). Nothing written.
-| metric | kind | name | tags | aliases |
-| --- | --- | --- | --- | --- |
-| gym.set | exercise | dips | chest, push |  |
-| gym.set | exercise | dumbbell bench press | chest, push | dumbbell press |
-| gym.set | exercise | pull-up | back, pull | pull-ups |
-| gym.set | exercise | cable pull vertical | back, pull |  |
+Already logged: all 2 entries of this message are in the log (capture <id>). Nothing written.
 ```
 
-Output: the summary of `exo log`, then one line per thing created or learned (`Created metric …`,
-`Created <kind> "<name>" under <metric>`, `Learned: "<alias>" = "<name>" (<metric> <kind>)` or
-`Learned: "<alias>" = <metric>`), then `Undo:` and the sync line. With `--json`:
-`{"status":"logged","proposal":"<id>","capture":"<id>","events":[…],"skipped_duplicates":0,"applied":["Created metric …"],"summary":"…","sync":{…}}`.
+Output: the summary of `exo log`, then one line per metric created (`Created metric …`) and per
+thing the batch taught (as in `exo log`), then `Undo:` and the sync line. With `--json`:
+`{"status":"logged","proposal":"<id>","capture":"<id>","events":[…],"skipped_duplicates":0,"applied":["Created metric …"],"learned":[…],"created":[…],"forgotten":[…],"summary":"…","sync":{…}}`.
 With `--json` and everything already logged the result is `{"status":"duplicate","message":"…"}`.
 
 ```sh example writes
@@ -951,11 +1005,13 @@ files), so a redelivered "yes" is harmless: `exo confirm <id>` exits 0 with `Alr
 Errors (exit 1, nothing written): an id that is not a ULID (`bad-proposal-id`); an id that is
 never issued in this clone (`unknown-proposal`), or expired (`expired-proposal`; an
 expired proposal is deleted); a **stale** proposal (`stale-proposal`), meaning the registry changed
-since it was made (the entity now exists, the note exists, an alias now means something else) —
+since it was made (the metric or its note now exists, a name of the batch no longer resolves) —
 it is rejected with the reasons listed and kept until it expires, so resend the batch with
 `exo log`. Proposals live in the clone that made them; another clone cannot confirm them.
 
 ### `exo undo <capture-id|last> [--text "<user message>" [--dedupe <key>]] [--no-sync]`
+
+Also: `exo undo --event <event-id>... [--text "<user message>" [--dedupe <key>]] [--no-sync]`.
 
 Takes a capture back. Appends, in one locked section and one commit:
 
@@ -966,7 +1022,9 @@ Takes a capture back. Appends, in one locked section and one commit:
 
 The records go to the running clone's files for the current month, whoever wrote the events.
 `last` is this writer's most recent capture that still has live events. What undo does not remove:
-entities and metric notes a confirmation created, and the capture's `dedupe` keys (see above). An
+entities and metric notes the capture created (a wrongly created entity is merged into the right
+one with `exo entity merge`), and the capture's `dedupe` keys (see above). The aliases a capture
+taught through `same_as` are withdrawn, so such a name is unresolved again the next time it is used. An
 `alias-removed` only takes effect when its id is greater than the alias record's, so its ids are
 minted from the millisecond after the aliases it removes, even when the clock has not moved.
 
@@ -993,7 +1051,7 @@ exo --vault /tmp/exo-demo undo <capture-id> --text "undo" --dedupe tg:42:3003
 ```
 
 ```text normalized
-{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","value":30,"attrs":{}}],"skipped_duplicates":0,"summary":"Logged 1 event · capture <id>\nsport.boxing · 2026-11-23\n  30 min\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
+{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","value":30,"attrs":{}}],"skipped_duplicates":0,"learned":[],"created":[],"forgotten":[],"summary":"Logged 1 event · capture <id>\nsport.boxing · 2026-11-23\n  30 min\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
 Removed 1 event of capture <id>
 sport.boxing · 2026-11-23
   30 min
@@ -1011,7 +1069,7 @@ exo --vault /tmp/exo-demo query "select text from captures where src = 'demo' or
 ```
 
 ```text normalized
-{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","value":30,"attrs":{}}],"skipped_duplicates":0,"summary":"Logged 1 event · capture <id>\nsport.boxing · 2026-11-23\n  30 min\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
+{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"sport.boxing","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","value":30,"attrs":{}}],"skipped_duplicates":0,"learned":[],"created":[],"forgotten":[],"summary":"Logged 1 event · capture <id>\nsport.boxing · 2026-11-23\n  30 min\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
 Removed 1 event of capture <id>
 sport.boxing · 2026-11-23
   30 min
@@ -1025,6 +1083,30 @@ Stored locally; push pending (no-sync).
 Errors (exit 1): no argument; an argument that is neither a ULID nor `last`; a ULID that is not a
 capture in the log (the message says so, and points to `exo fix` when it is an event id); a capture
 whose events are all gone (`already undone`); `last` when this writer has nothing to undo.
+
+**Single events.** `--event <id>...` deletes only the named events (ids from `exo query "select id,
+… from events"`), one `delete` record each, and leaves the rest of their captures and every alias
+alone; this is how one wrong set leaves a large import. `--text` and `--dedupe` work as above. An id
+that names no live event (unknown, already deleted, a capture id) is an error naming it, and nothing
+is written for the request (`unknown-event`, exit 1). Text: `Removed N events`, the events grouped
+like a log summary, the sync line. JSON: as above with `"capture":null` and `"aliases_removed":[]`.
+
+```sh example writes
+exo --vault /tmp/exo-demo log --json <<'EOF'
+{"text": "pull-up 10, 10, 8", "events": [{"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}}, {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}}, {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 8}}]}
+EOF
+exo --vault /tmp/exo-demo undo --event <event-id> --text "the second set of 10 was logged twice"
+exo --vault /tmp/exo-demo undo --event <event-id> 2>&1 # exit 1
+```
+
+```text normalized
+{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":1,"reps":10}},{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":2,"reps":10}},{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":3,"reps":8}}],"skipped_duplicates":0,"learned":[],"created":[],"forgotten":[],"summary":"Logged 3 events · capture <id>\ngym.set · 2026-11-23\n  pull-up: 10×BW, 10×BW, 8×BW\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
+Removed 1 event
+gym.set · 2026-11-23
+  pull-up: 10×BW
+Stored locally; push pending (no-sync).
+exo: undo: nothing written: <id> was already deleted
+```
 
 ### `exo fix <event-id> key=value… [--text "<user message>" [--dedupe <key>]] [--no-sync]`
 
@@ -1042,9 +1124,13 @@ wrote the event; the inner event keeps its original `src`.
 | `metric=<id>` | move the event to another declared metric |
 | any other key | `attrs.<key>`. A number, `true`, `false` or `null` is stored as that JSON value, anything else as a string. `key=null` stores null, `key=` (nothing after the `=`) removes the attribute |
 
-A key may be given once. The corrected event is validated like a new one, with one difference: an
-entity attribute must resolve exactly (there is nobody to ask), so a close or unknown name is an
-error. A set that ends up on another date, metric or exercise joins that day's session and continues
+A key may be given once. The corrected event is validated like a new one. An entity attribute
+(`exercise="<name>"`) is resolved by the rules of `exo log` and stored under its canonical name: a
+canonical name, an alias or the name of a merged entity resolves; anything else (a close, ambiguous
+or unknown name) is an error that lists the closest entities, since a correction carries no hint
+(teach the name first with `exo alias add`). So a set moves to another exercise and gets twice the
+weight in one command: `exo fix <event-id> exercise="dumbbell bench press" kg=64`, and a set stored
+as `reps: 4, kg: 20` becomes 20 repetitions without a weight with `exo fix <event-id> reps=20 kg=`. A set that ends up on another date, metric or exercise joins that day's session and continues
 its `set_index`, by the rules of `exo log`, unless the command sets `set_index=`; both are reported as
 changes. The supersede with the greatest id wins, so when an event
 was already corrected its new record is given an id from the millisecond after the newest earlier
@@ -1067,7 +1153,7 @@ exo --vault /tmp/exo-demo fix <event-id> reps=9 2>&1 # exit 1
 ```
 
 ```text normalized
-{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":1,"reps":8}},{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":2,"reps":6,"kg":5}}],"skipped_duplicates":0,"summary":"Logged 2 events · capture <id>\ngym.set · 2026-11-23\n  pull-up: 8×BW, 6×5 kg\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
+{"status":"logged","capture":"<id>","events":[{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":1,"reps":8}},{"id":"<id>","metric":"gym.set","date":"2026-11-23","ts":"2026-11-23T10:00:00.000Z","attrs":{"exercise":"pull-up","set_index":2,"reps":6,"kg":5}}],"skipped_duplicates":0,"learned":[],"created":[],"forgotten":[],"summary":"Logged 2 events · capture <id>\ngym.set · 2026-11-23\n  pull-up: 8×BW, 6×5 kg\nUndo: exo undo <id>\nStored locally; push pending (no-sync).","sync":{"pushed":false,"reason":"no-sync","detail":"commit only (--no-sync / EXO_NO_SYNC=1)"}}
 Fixed event <id> · gym.set
   kg: (unset) → null
   reps: 8 → 9
@@ -1082,6 +1168,92 @@ a ULID, `unit=` without `value=`; an event that was deleted (`was deleted (undon
 fix`), a capture id (`is a capture, not an event`), an unknown id (`no live event`), and a fix that
 changes nothing.
 
+### `exo alias add|rm <metric> "<alias>" ["<entity or metric>"] [--text "<user message>"] [--no-sync]`
+
+`exo alias add <metric> "<alias>" "<entity or metric>"` teaches a name: from then on `"<alias>"`
+resolves exactly to that entity of `<metric>`, or to `<metric>` itself when the target names the
+metric (`exo alias add sport.boxing "sparring" sport.boxing`). It appends one `alias` record, minted
+after every alias record of the same name and target, so it is in effect on every clone. When the
+name named several targets exactly, the learned aliases of it to the others are withdrawn in the
+same write (`Forgot: …`). `exo alias rm <metric> "<alias>" ["<target>"]` withdraws the learned
+alias (only the one to the given target, when one is given) with one `alias-removed` record; the
+name no longer resolves through it.
+
+The target resolves exactly (a canonical name, an alias, the name of a merged entity). An unknown
+target writes nothing and lists the closest entities; an alias that already means another target
+is refused (`alias-taken`, with the command that withdraws it when it is a learned alias); one that
+already means the target writes nothing and says so (exit 0, `"status":"unchanged"` with `--json`).
+`rm` of a name that is not a learned alias (a declared alias, a canonical name, a merged name) is
+`no-learned-alias`: declared names are changed with `exo entity`, merges with `exo entity unmerge`.
+`--text` stores the user's message as a capture that the record references. Registry records only,
+one write, one commit (`metrics: alias "<alias>" = "<name>"`). With `--json`:
+`{"status":"ok","alias":"…","metric":"…","entity_kind":"…","name":"…","forgotten":[…],"capture":"<id>"|null,"sync":{…}}`
+for `add`, `{"status":"ok","removed":[{"alias","metric","entity_kind"?,"name"?}],"capture":…,"sync":{…}}` for `rm`.
+
+```sh example writes
+exo --vault /tmp/exo-demo alias add gym.set "upper cable pull" "cable pull vertical" --text "upper cable pull is cable pull vertical"
+exo --vault /tmp/exo-demo alias add gym.set "pull" "cable pull vertica" 2>&1 # exit 1
+exo --vault /tmp/exo-demo alias rm gym.set "upper cable pull"
+```
+
+```text
+Learned: "upper cable pull" = "cable pull vertical" (gym.set exercise)
+Stored locally; push pending (no-sync).
+exo: alias: "cable pull vertica" is neither a known exercise of gym.set nor the metric itself; closest: "cable pull vertical". Nothing written.
+Forgot: "upper cable pull" = "cable pull vertical" (gym.set exercise)
+Stored locally; push pending (no-sync).
+```
+
+### `exo entity merge|unmerge|rename|set <metric> … [--text "<user message>"] [--no-sync]`
+
+Maintains the entities of a metric that declares `entity`. Each subcommand appends registry
+records only (plus the capture of `--text`, which they reference), in one write and one commit;
+no event line ever changes, and the views show the events under the canonical name.
+
+| subcommand | writes | effect |
+|---|---|---|
+| `merge <metric> "<from>" "<into>"` | one `merge` | `<from>`, its aliases and its events show under `<into>`; prints how many events moved and how many now show under `<into>` |
+| `unmerge <metric> "<from>"` | one `merge-removed` | `<from>` (a declared name) is an entity of its own again |
+| `rename <metric> "<old>" "<new>"` | `entity` `<new>` (with the description and facets of `<old>`) + `merge` of `<old>` into it | both names resolve to `<new>`; aliases and events of `<old>` follow |
+| `set <metric> "<name>" [description="…"] [<facet>=<value>…]` | one `entity` (a new declaration of the same entity) | new description and facets; `<key>=` with nothing after `=` clears it; facets must be listed in the metric note's `facets` |
+
+Names resolve exactly (canonical names, aliases, names of merged entities); a name that does not
+resolve writes nothing and lists the closest entities (`unknown-entity`). A merge across kinds
+(`kind-mismatch`), a merge that would close a cycle (`merge-cycle`), a rename to a name that
+already names an entity (`name-taken`; merge into it instead) and a facet the note does not list
+(`unknown-facet`, naming the allowed facets) are refused, exit 1, nothing written. Merging an entity
+that is already merged into the same target writes nothing (exit 0). Records whose effect depends on
+being the newest of their kind (`merge`, `merge-removed`, `entity`) get ids minted after the
+existing ones. With `--json`: `{"status":"merged"|"unchanged","metric","entity_kind","from","into","end","moved","events",…}`,
+`{"status":"unmerged","from","into","moved","events",…}`, `{"status":"renamed","from","to","events",…}`
+and `{"status":"set","name","description","facets",…}`, each with `"capture"` and `"sync"`.
+
+```sh example writes
+exo --vault /tmp/exo-demo entity rename gym.set "cable pull vertical" "lat pulldown"
+exo --vault /tmp/exo-demo entity set gym.set "lat pulldown" description="cable bar pulled down to the chest"
+exo --vault /tmp/exo-demo entity merge gym.set "pull-up" "lat pulldown" --text "it is one exercise"
+exo --vault /tmp/exo-demo entity unmerge gym.set "pull-up"
+exo --vault /tmp/exo-demo entity merge gym.set "pull-up" "dune" 2>&1 # exit 1
+exo --vault /tmp/exo-demo entities --metric gym.set
+```
+
+```text
+Renamed "cable pull vertical" to "lat pulldown" (gym.set exercise): both names resolve to "lat pulldown"; 3 events show under it.
+Stored locally; push pending (no-sync).
+Redeclared "lat pulldown" (gym.set exercise): description "cable bar pulled down to the chest"; facets none.
+Stored locally; push pending (no-sync).
+Merged "pull-up" into "lat pulldown" (gym.set exercise): 6 events moved; 9 events now show under "lat pulldown".
+Stored locally; push pending (no-sync).
+Unmerged "pull-up" from "lat pulldown" (gym.set exercise): 6 events show under "pull-up" again.
+Stored locally; push pending (no-sync).
+exo: entity merge: target "dune" is not a known exercise of gym.set; closest: "dumbbell bench press", "lat pulldown", "pull-up". Nothing written.
+| metric | kind | name | description | facets | tags | aliases |
+| --- | --- | --- | --- | --- | --- | --- |
+| gym.set | exercise | dumbbell bench press |  |  | chest, push | dumbbell press |
+| gym.set | exercise | lat pulldown | cable bar pulled down to the chest |  | back, pull | cable pull vertical |
+| gym.set | exercise | pull-up |  |  | back, pull |  |
+```
+
 ### `exo query "<sql>" [--json] [--limit N] [--timeout <seconds>]`
 
 Read-only SQLite over five views. Exactly one statement, which must be `SELECT` or `WITH … SELECT`.
@@ -1089,15 +1261,21 @@ It takes no lock and needs no writer id.
 
 | view | columns |
 |---|---|
-| `events` | `id` `ts` `recorded_at` `tz` `date` `day` `week` `month` `metric` `value` `attrs` `src` `session` `capture` `dedupe_key` |
+| `events` | `id` `ts` `recorded_at` `tz` `date` `day` `week` `month` `metric` `entity` `value` `attrs` `src` `session` `capture` `dedupe_key` |
 | `captures` | `id` `recorded_at` `src` `text` `dedupe_key` |
 | `metrics` | `metric` `title` `value_type` `unit` `agg` `entity` `aliases` `tags` `goal_week` `goal_month` `path` |
-| `entities` | `metric` `kind` `name` `tags` `aliases` `src` `recorded_at` |
+| `entities` | `metric` `kind` `name` `description` `facets` `tags` `aliases` `src` `recorded_at` |
 | `goals` | `metric` `period` `target` `agg` `unit` |
 
 `events` is the resolved view. `day` equals `date`; `week` is `strftime('%G-W%V', date)`
 (`2026-W48`); `month` is `substr(date, 1, 7)`; `value` is REAL. `attrs`, `aliases` and `tags` are
-JSON text (`attrs->>'$.kg'`). `metrics.aliases` includes learned aliases. `goals` has one row per
+JSON text (`attrs->>'$.kg'`). For a metric whose note names an `entity`, `entity` holds the
+canonical name of the event's entity with merges applied, and the entity attribute inside `attrs`
+holds the same name (the file keeps the name as written; a name that resolves to no entity is shown
+as written); for other metrics `entity` is NULL and `attrs` is as written. `entities` lists only
+entities that are not merged into another; `facets` is JSON, `tags` holds the facet values (the
+declared tags for an entity without facets), and `aliases` every other name that resolves to the
+entity, the names of merged entities included. `metrics.aliases` includes learned aliases. `goals` has one row per
 goal of a metric: `period` is `week` or `month`. The engine is sql.js (SQLite 3.54); the tool
 refuses to run on one older than 3.46.
 
@@ -1246,8 +1424,13 @@ ok: 0 errors, 0 warnings, 5 files checked
 | `unreadable` | a staged file whose content cannot be read from git |
 
 **Warnings** (they never fail the check, except with `--strict`): `duplicate-id`, `dangling-target`
-(see "Resolved view"), `older-problems` (`--staged` only), and the registry conflicts `alias-conflict`, `entity-conflict`,
-`entity-kind-mismatch`, `unknown-entity`, `duplicate-metric`, `file-name-mismatch`.
+(see "Resolved view"), `older-problems` (`--staged` only), the registry conflicts `alias-conflict`, `entity-conflict`,
+`entity-kind-mismatch`, `unknown-entity`, `duplicate-metric`, `file-name-mismatch`, `unknown-facet`,
+`merge-undeclared`, `merge-cycle` (see "Registry files"), and `unresolved-entity`: a live event of a
+metric that declares an entity names one that no canonical name, alias or merged name resolves to
+exactly, or that names several (`event <id> of gym.set names exercise "cable fly", which matches no
+exercise or alias; declare it, add an alias (exo alias add) or correct the event (exo fix)`; located
+at the line that holds the event's live version).
 
 Text output is one line per finding, sorted by file and line, then a summary:
 
@@ -1347,18 +1530,20 @@ exo --vault fixtures/vault --json entities --metric habit.read
 | habit.read | Reading | duration | min | sum | book | reading, reading |  |  |
 | sport.basketball | Basketball | duration | min | sum |  | basketball, basketball | 90 |  |
 | sport.boxing | Boxing | duration | min | sum |  | boxing, boxing | 210 |  |
-| metric | kind | name | tags | aliases |
-| --- | --- | --- | --- | --- |
-| gym.set | exercise | dumbbell bench press | chest, push | dumbbell press |
-| gym.set | exercise | pull-up | back, pull |  |
-| gym.set | exercise | cable pull vertical | back, pull |  |
-{"status":"ok","entities":[{"metric":"habit.read","kind":"book","name":"thinking in systems","tags":["nonfiction"],"aliases":[],"src":"relay","recorded_at":"2026-11-03T20:20:00.000Z"}]}
+| metric | kind | name | description | facets | tags | aliases |
+| --- | --- | --- | --- | --- | --- | --- |
+| gym.set | exercise | dumbbell bench press |  |  | chest, push | dumbbell press |
+| gym.set | exercise | pull-up |  |  | back, pull |  |
+| gym.set | exercise | cable pull vertical |  |  | back, pull |  |
+{"status":"ok","entities":[{"metric":"habit.read","kind":"book","name":"thinking in systems","description":null,"facets":{},"tags":["nonfiction"],"aliases":[],"src":"relay","recorded_at":"2026-11-03T20:15:00.000Z"}]}
 ```
 
 Metrics are sorted by id; the `aliases` column holds the aliases of the note and the learned ones.
-Entities are sorted by metric, kind and name; their aliases are the declared and the learned ones.
+Entities are sorted by metric, kind and name; an entity merged into another is not listed on its
+own. Their aliases are every other name that resolves to them: declared and learned aliases, and
+the names and aliases of the entities merged into them. Facets are printed as `name=value`.
 `--json` prints `{"status":"ok","metrics":[{"metric","title","value_type","unit","agg","entity","aliases","tags","goal_week","goal_month","path"}]}`
-or `{"status":"ok","entities":[{"metric","kind","name","tags","aliases","src","recorded_at"}]}`
+or `{"status":"ok","entities":[{"metric","kind","name","description","facets","tags","aliases","src","recorded_at"}]}`
 (the same fields as the `metrics` and `entities` views). `--metric` names a declared metric; an
 unknown one exits 1.
 
@@ -1578,7 +1763,7 @@ panels into every note they create. The panels use the note's own properties (`:
 |---|---|
 | `duration`, `energy`, `number` | a 12-week bar of the metric's `agg` per week with the `goal_week` line; a values panel for the current week |
 | `mass` | a 90-day line of the last value per day |
-| `set` | sets per week (bar); top kg per entity per week (timeseries pivoted by the `entity` attribute), when the metric has an `entity` |
+| `set` | sets per week (bar); when the metric has an `entity`: the estimated one-repetition maximum per entity per week, Epley `kg × (1 + reps / 30)`, the greatest over the sets of 1 to 12 reps that carry a weight, for the five entities with the most such sets (timeseries pivoted by the `entity` column); and the top reps per entity per week over the sets without a weight |
 | `boolean`, `count` | a 26-week calendar heatmap; the current streak in days (values) |
 
 ```sh example
@@ -1588,7 +1773,7 @@ exo --vault fixtures/vault panels fill --dry-run
 ```text
 Metrics/body.weight.md: would add 1 panel (Body weight, last 90 days)
 Metrics/food.meal.md: would add 2 panels (Meal per week; Meal this week)
-Metrics/gym.set.md: would add 2 panels (Sets per week; Top kg per exercise per week)
+Metrics/gym.set.md: would add 3 panels (Sets per week; Estimated 1RM per exercise per week; Top reps per exercise per week, no weight)
 Metrics/habit.read.md: would add 2 panels (Reading per week; Reading this week)
 Metrics/sport.basketball.md: would add 2 panels (Basketball per week; Basketball this week)
 Metrics/sport.boxing.md: would add 2 panels (Boxing per week; Boxing this week)
@@ -1603,7 +1788,7 @@ exo --vault /tmp/exo-demo panel "Metrics/body.weight.md"
 ```text
 Metrics/body.weight.md: added 1 panel (Body weight, last 90 days)
 Metrics/food.meal.md: added 2 panels (Meal per week; Meal this week)
-Metrics/gym.set.md: added 2 panels (Sets per week; Top kg per exercise per week)
+Metrics/gym.set.md: added 3 panels (Sets per week; Estimated 1RM per exercise per week; Top reps per exercise per week, no weight)
 Metrics/habit.read.md: added 2 panels (Reading per week; Reading this week)
 Metrics/sport.basketball.md: added 2 panels (Basketball per week; Basketball this week)
 Metrics/sport.boxing.md: added 2 panels (Boxing per week; Boxing this week)

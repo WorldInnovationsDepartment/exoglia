@@ -139,7 +139,11 @@ describe("default panels", () => {
     expect(kinds(def("Metrics/sport.boxing.md"))).toEqual(["bar Boxing per week", "values Boxing this week"]);
     expect(kinds(def("Metrics/food.meal.md"))).toEqual(["bar Meal per week", "values Meal this week"]);
     expect(kinds(def("Metrics/body.weight.md"))).toEqual(["timeseries Body weight, last 90 days"]);
-    expect(kinds(def("Metrics/gym.set.md"))).toEqual(["bar Sets per week", "timeseries Top kg per exercise per week"]);
+    expect(kinds(def("Metrics/gym.set.md"))).toEqual([
+      "bar Sets per week",
+      "timeseries Estimated 1RM per exercise per week",
+      "timeseries Top reps per exercise per week, no weight",
+    ]);
     expect(kinds(metric("misc.walk", { value_type: "boolean", agg: "count", unit: null }))).toEqual(["heatmap misc.walk by day", "values Current streak"]);
     expect(kinds(metric("misc.pushups", { value_type: "count", agg: "sum", unit: "reps" }))).toEqual(["heatmap misc.pushups by day", "values Current streak"]);
     expect(kinds(metric("misc.n", { value_type: "number", agg: "avg", unit: null }))).toEqual(["bar misc.n per week", "values misc.n this week"]);
@@ -171,7 +175,9 @@ describe("default panels", () => {
       ev("2026-11-04", "gym.set", undefined, { attrs: { exercise: "bench", reps: 8, kg: 60 } }),
       ev("2026-11-05", "gym.set", undefined, { attrs: { exercise: "bench", reps: 6, kg: 70 } }),
     ];
-    const s = { db: await dbWith({ events }), dataAsOf: null, notices: [] };
+    // gym.set is declared so that the views fill the `entity` column the set panels group by.
+    const gymSet = metric("gym.set", { value_type: "set", agg: "count", unit: "sets", entity: "exercise" });
+    const s = { db: await dbWith({ events, metrics: [gymSet] }), dataAsOf: null, notices: [] };
     const run = (d: MetricDef, i: number) => {
       const { properties, panels } = parseNotePanels(renderNewMetricNote(d, TODAY));
       return runPanel({ source: s, block: panels[i]!.source, properties, today: TODAY });
@@ -186,7 +192,9 @@ describe("default panels", () => {
     expect(run(pushups, 1)).toMatchObject({ ok: true, rows: [[2]] }); // no pushups today: counts from yesterday
     const sets = metric("gym.set", { value_type: "set", agg: "count", unit: "sets", entity: "exercise" });
     expect(run(sets, 0)).toMatchObject({ ok: true, rows: [["2026-W45", 3]] });
-    expect(run(sets, 1)).toMatchObject({ ok: true, rows: [["2026-W45", "bench", 70]], chart: { series: [{ name: "bench", values: [70] }] } });
+    // Epley: 8x60 → 76, 6x70 → 84.
+    expect(run(sets, 1)).toMatchObject({ ok: true, rows: [["2026-W45", "bench", 84]], chart: { series: [{ name: "bench", values: [84] }] } });
+    expect(run(sets, 2)).toMatchObject({ ok: true, rows: [["2026-W45", "pull-up", 8]] });
     for (const agg of ["sum", "count", "max", "avg", "last"] as const)
       for (const i of [0, 1]) expect(run(metric("misc.n", { value_type: "number", agg, unit: null }), i).ok).toBe(true);
     s.db.close();

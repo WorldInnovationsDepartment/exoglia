@@ -111,5 +111,20 @@ export function loadMetrics(src: MetricsSources): LoadedMetrics {
 
 /** The view data of loaded metrics (what `buildDatabase` takes). */
 export function viewDataOf(m: Pick<LoadedMetrics, "log" | "registry">): ViewData {
-  return { events: m.log.events, captures: m.log.captures, metrics: [...m.registry.metrics], entities: [...m.registry.entities] };
+  const registry = m.registry;
+  const memo = new Map<string, string | undefined>();
+  return {
+    events: m.log.events,
+    captures: m.log.captures,
+    metrics: [...registry.metrics],
+    entities: [...registry.entities],
+    canonicalEntity: (metric, name) => {
+      const k = `${metric}\u0000${name}`;
+      if (memo.has(k)) return memo.get(k);
+      const kind = registry.metric(metric)?.entity ?? undefined;
+      const canonical = registry.canonicalEntity(metric, name, kind)?.name;
+      memo.set(k, canonical);
+      return canonical;
+    },
+  };
 }

@@ -50,14 +50,24 @@ const KINDS: Kind[] = [
     note: "Metrics/sport.sparring.md",
   },
   {
-    name: "create_entity",
+    // A new metric whose entity is created with it on confirm (entity + created records).
+    name: "create_metric with a new entity",
     setup: () => {},
-    batch: { text: "Cable Fly 3x12 20kg", events: [1, 2, 3].map(() => ({ metric: "gym.set", attrs: { exercise: "Cable Fly", reps: 12, kg: 20 } })) },
+    batch: { text: "climbing Red Arete 20 min", events: [{ name: "climbing", value: 20, unit: "min", suggest: { metric: "sport.climbing", entity: "route" }, attrs: { route: "Red Arete" } }] },
+    note: "Metrics/sport.climbing.md",
   },
   {
-    name: "alias",
+    // A new metric and, in the same parked batch, a hint that teaches an alias (alias record on confirm).
+    name: "create_metric with an alias hint",
     setup: (v) => seedEntities(v, ["bench press"]),
-    batch: { text: "bech press 10x60, 8x70", events: [{ metric: "gym.set", attrs: { exercise: "bech press", reps: 10, kg: 60 } }, { metric: "gym.set", attrs: { exercise: "bech press", reps: 8, kg: 70 } }] },
+    batch: {
+      text: "bech press 10x60; sparring 40 min",
+      events: [
+        { metric: "gym.set", attrs: { exercise: "bech press", reps: 10, kg: 60 }, same_as: "bench press" },
+        { name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring" } },
+      ],
+    },
+    note: "Metrics/sport.sparring.md",
   },
 ];
 

@@ -1,10 +1,11 @@
 // `exo log [--dry-run] [--no-sync]`: the one way data enters the log.
 //
 // Reads one JSON batch on stdin, validates its shape, then inside ONE locked section loads the
-// vault, plans the batch (resolution, units, ranges, sessions, dedupe) and either appends the
-// capture and every event with one write and commits (`logged`), parks it for `exo confirm`
-// (`pending`), or writes nothing (`dry_run`, `duplicate`, `error`).
-// `exo log` never writes registry records or metric notes; only `exo confirm` creates things.
+// vault, plans the batch (resolution, hints, units, ranges, sessions, dedupe) and either writes
+// the capture, every event and the registry records its hints teach (aliases, new entities) with
+// one applyWrite and commits (`logged`), parks it for `exo confirm` because it needs a new metric
+// (`pending`), or writes nothing (`unresolved`, `dry_run`, `duplicate`, `error`).
+// `exo log` never writes a metric note; only `exo confirm` creates a metric.
 //
 // Parked proposals of the same request (same `dedupe`; without one, identical content):
 // - in progress (an `exo confirm` started applying it and was interrupted): logging the batch
@@ -19,7 +20,19 @@
 // Every commit also takes along what earlier writes left uncommitted (write.ts).
 
 import type { EventRecord } from "@exoglia/core";
-import { countsPerMetric, parseBatchJson, planBatch, type Batch, type BatchError, type BatchPlan, type Decision, type PlannedEvent } from "../batch.ts";
+import {
+  countsPerMetric,
+  parseBatchJson,
+  planBatch,
+  type Batch,
+  type BatchError,
+  type BatchPlan,
+  type Decision,
+  type Forgotten,
+  type Learned,
+  type PlannedEvent,
+  type Unresolved,
+} from "../batch.ts";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { withLock } from "../lock.ts";
@@ -27,7 +40,7 @@ import { findMatching, markDone, PENDING_TTL_MS, PENDING_VERSION, removePending,
 import { applyProposal, printConfirmOut, type ConfirmOut } from "./confirm.ts";
 import { loadVault, type Vault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
-import { renderDecision, renderDuplicate, renderErrors, renderLoggedSummary, renderPendingMessage } from "../summary.ts";
+import { renderDecision, renderDuplicate, renderErrors, renderLearned, renderLoggedSummary, renderPendingMessage, renderUnresolvedMessage } from "../summary.ts";
 import { applyWrite, assertWritableRepo, newIds, warnIfNotCommitted } from "../write.ts";
 
 const USAGE = `Usage: exo log [--dry-run] [--no-sync] < batch.json
@@ -61,6 +74,23 @@ export function syncJson(s: SyncResult): { pushed: boolean; reason: string | nul
 
 export function decisionJson(d: Decision): Record<string, unknown> {
   return { ...d, question: renderDecision(d) };
+}
+
+/** `learned` (aliases), `created` (entities) and `forgotten` (withdrawn aliases) of a logged batch. */
+export function learnedJson(learned: readonly Learned[], forgotten: readonly Forgotten[]): { learned: unknown[]; created: unknown[]; forgotten: unknown[] } {
+  const out = { learned: [] as unknown[], created: [] as unknown[], forgotten: forgotten.map((f) => ({ ...f })) };
+  for (const l of learned) {
+    if (l.kind === "alias")
+      out.learned.push({ alias: l.alias, metric: l.metric, ...(l.entity_kind === undefined ? {} : { entity_kind: l.entity_kind, name: l.name }), events: l.events });
+    else
+      out.created.push({ metric: l.metric, entity_kind: l.entity_kind, name: l.name, description: l.description ?? null, facets: l.facets ?? {}, aliases: l.aliases, events: l.events });
+  }
+  return out;
+}
+
+/** The JSON form of an `unresolved` answer. */
+export function unresolvedJson(u: Unresolved): Record<string, unknown> {
+  return { ...u };
 }
 
 /** Prints every problem; exit 1. */
@@ -195,7 +225,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     const vault = loadVault(ctx.root);
     const newId = newIds(ctx);
     const plan = planBatch({ batch, vault, writer, defaultTz, now, newId });
-    if (plan.outcome === "error" || args.dryRun) return { kind: "plan", plan };
+    if (plan.outcome === "error" || plan.outcome === "unresolved" || args.dryRun) return { kind: "plan", plan };
     if (plan.outcome === "duplicate") {
       // Nothing new; still commit what earlier writes left uncommitted. A proposal parked for
       // this message is answered: the events are in the log.
@@ -217,7 +247,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     const res = await applyWrite(ctx, {
       writer,
       logRecords: [capture, ...plan.records],
-      registryRecords: [],
+      registryRecords: plan.registryRecords,
       notes: [],
       message: `metrics: log ${countsPerMetric(plan.records)} (capture ${capture.id})`,
       noSync: args.noSync,
@@ -239,6 +269,13 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   const lookup = metricLookup(plan);
 
   if (plan.outcome === "error") return reportErrors(ctx, plan.errors);
+
+  if (plan.outcome === "unresolved") {
+    const message = renderUnresolvedMessage(plan.unresolved, args.dryRun);
+    if (ctx.json) ctx.printJson({ status: "unresolved", ...(args.dryRun ? { dry_run: true } : {}), unresolved: plan.unresolved.map(unresolvedJson), message });
+    else ctx.print(message);
+    return 0;
+  }
 
   if (plan.outcome === "duplicate") {
     const message = renderDuplicate(plan.skipped.length, batch.dedupe);
@@ -265,13 +302,14 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
 
   if (out.kind === "plan") {
     // Dry run of a batch that would be logged.
-    const summary = renderLoggedSummary({ capture: null, events: plan.events, metricOf: lookup, skipped: plan.skipped.length });
+    const summary = renderLoggedSummary({ capture: null, events: plan.events, metricOf: lookup, skipped: plan.skipped.length, extra: renderLearned(plan.learned) });
     if (ctx.json)
       ctx.printJson({
         status: "dry_run",
         capture: null,
         events: plan.events.map((e) => eventJson(e, null)),
         skipped_duplicates: plan.skipped.length,
+        ...learnedJson(plan.learned, []),
         summary,
       });
     else ctx.print(summary);
@@ -286,6 +324,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     events: plan.records,
     metricOf: lookup,
     skipped: plan.skipped.length,
+    extra: renderLearned(plan.learned, plan.forgotten),
     syncLine: renderSyncLine(out.sync),
   });
   if (ctx.json)
@@ -294,6 +333,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       capture,
       events: plan.records.map((e) => eventJson(e, e.id)),
       skipped_duplicates: plan.skipped.length,
+      ...learnedJson(plan.learned, plan.forgotten),
       summary,
       sync: syncJson(out.sync),
     });

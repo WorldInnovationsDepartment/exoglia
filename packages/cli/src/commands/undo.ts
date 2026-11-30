@@ -1,9 +1,13 @@
 // `exo undo <capture-id|last> [--text "<user message>"] [--no-sync]`: takes a capture back.
+// `exo undo --event <id>... [--text ...] [--no-sync]`: deletes single events.
 //
 // Nothing is edited or removed: inside ONE locked section the command loads the vault, picks the
 // capture, and appends one `delete` per live event of it plus one `alias-removed` per alias the
 // capture taught (and, with --text, a capture record for the undo request that they reference).
-// The records go to THIS clone's writer files, whoever wrote the events. One applyWrite, one commit.
+// Entities the capture created stay. With --event it appends one `delete` per named event and
+// leaves the rest of their captures (and every alias) alone; an id that names no live event
+// writes nothing. The records go to THIS clone's writer files, whoever wrote the events. One
+// applyWrite, one commit.
 
 import {
   buildCapture,
@@ -21,10 +25,13 @@ import { withLock } from "../lock.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
 import { renderEventGroups } from "../summary.ts";
-import { applyWrite, assertWritableRepo, idsAfter, warnIfNotCommitted } from "../write.ts";
+import { applyWrite, assertWritableRepo, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
 import { eventJson, syncJson } from "./log.ts";
 
 const USAGE = `Usage: exo undo <capture-id|last> [--text "<user message>"] [--dedupe <key>] [--no-sync]
+       exo undo --event <event-id>... [--text "<user message>"] [--dedupe <key>] [--no-sync]
+
+  --event <id>... deletes only these events (ids from exo query); the rest of their capture stays
 
   --dedupe <key>  needs --text; the key of the message that asked for this (tg:<chat_id>:<message_id>).
                   A redelivered request with the same key changes nothing and says "Already done".`;
@@ -63,6 +70,8 @@ export function renderAlreadyDone(capture: string): string {
 
 interface Args {
   target?: string;
+  /** --event: the event ids to delete. */
+  events?: string[];
   text?: string;
   dedupe?: string;
   noSync: boolean;
@@ -85,9 +94,17 @@ function parseArgs(argv: string[]): Args {
       if (v === undefined) throw new UsageError(`undo: --dedupe needs a value\n${USAGE}`);
       o.dedupe = v;
     } else if (a.startsWith("--dedupe=")) o.dedupe = a.slice("--dedupe=".length);
+    else if (a === "--event" || a === "--events") o.events ??= [];
+    else if (a.startsWith("--event=")) (o.events ??= []).push(...a.slice("--event=".length).split(",").filter((x) => x !== ""));
     else if (a.startsWith("-")) throw new UsageError(`undo: unknown option ${JSON.stringify(a)}\n${USAGE}`);
+    else if (o.events !== undefined) o.events.push(a);
     else if (o.target !== undefined) throw new UsageError(`undo takes one capture id or "last"\n${USAGE}`);
     else o.target = a;
+  }
+  if (o.events !== undefined) {
+    if (o.target !== undefined) throw new UsageError(`undo: give either a capture (or "last") or --event ids, not both\n${USAGE}`);
+    if (o.events.length === 0) throw new UsageError(`undo: --event needs at least one event id\n${USAGE}`);
+    for (const id of o.events) if (!isUlid(id)) throw new UsageError(`undo: ${JSON.stringify(id)} is not an event id\n${USAGE}`);
   }
   if (o.text !== undefined && o.text.trim() === "") throw new UsageError(`undo: --text must not be empty\n${USAGE}`);
   if (o.dedupe !== undefined && o.dedupe.trim() === "") throw new UsageError(`undo: --dedupe must not be empty\n${USAGE}`);
@@ -115,6 +132,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     ctx.print(USAGE);
     return 0;
   }
+  if (args.events !== undefined) return runEvents(ctx, args, args.events);
   if (args.target === undefined) throw new UsageError(`undo needs a capture id or "last"\n${USAGE}`);
   const target = args.target;
   if (target !== "last" && !isUlid(target)) throw new UsageError(`undo: ${JSON.stringify(target)} is neither a capture id nor "last"\n${USAGE}`);
@@ -222,5 +240,72 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   }
   lines.push(renderSyncLine(out.sync));
   ctx.print(lines.join("\n"));
+  return 0;
+}
+
+/** `exo undo --event <id>...`: one delete record per named live event. */
+async function runEvents(ctx: Context, args: Args, ids: readonly string[]): Promise<number> {
+  const writer = await ctx.writerId();
+  const unique = [...new Set(ids)];
+  const out = await withLock(ctx, async (): Promise<{ duplicate: string } | { events: EventRecord[]; metricOf: (m: string) => ReturnType<ReturnType<typeof loadVault>["registry"]["metric"]>; sync: SyncResult }> => {
+    await assertWritableRepo(ctx); // refuse before reading or writing anything
+    const vault = loadVault(ctx.root);
+    const log = vault.log;
+    if (args.dedupe !== undefined) {
+      const found = findRequest(vault, args.dedupe, "undo");
+      if (found.kind === "done") return { duplicate: found.capture };
+      if (found.kind === "conflict") throw new UsageError(found.message);
+    }
+    const bad: string[] = [];
+    const events: EventRecord[] = [];
+    for (const id of unique) {
+      const e = log.eventById.get(id);
+      if (e !== undefined) {
+        events.push(e);
+        continue;
+      }
+      bad.push(
+        log.deletedIds.has(id)
+          ? `${id} was already deleted`
+          : log.captureById.has(id)
+            ? `${id} is a capture, not an event (exo undo ${id} takes back the whole capture)`
+            : `${id} is not a live event in the log`,
+      );
+    }
+    if (bad.length > 0) throw new UsageError(`undo: nothing written: ${bad.join("; ")}`, { code: "unknown-event" });
+    const now = ctx.now();
+    const recordedAt = now.toISOString();
+    const newId = newIds(ctx);
+    const logRecords: LogRecord[] = [];
+    let undoCapture: string | undefined;
+    if (args.text !== undefined) {
+      const cap = must(buildCapture({ id: newId(), recorded_at: recordedAt, src: writer, text: args.text, ...(args.dedupe === undefined ? {} : { dedupe_key: args.dedupe }) }), "capture record");
+      logRecords.push(cap);
+      undoCapture = cap.id;
+    }
+    for (const e of events) logRecords.push(must(buildDelete({ id: newId(), recorded_at: recordedAt, src: writer, target: e.id, ...(undoCapture ? { capture: undoCapture } : {}) }), "delete record"));
+    const res = await applyWrite(ctx, {
+      writer,
+      logRecords,
+      registryRecords: [],
+      notes: [],
+      message: `metrics: delete ${events.length} ${events.length === 1 ? "event" : "events"}`,
+      noSync: args.noSync,
+    });
+    return { events, metricOf: (m) => vault.registry.metric(m), sync: res.sync };
+  });
+  if ("duplicate" in out) {
+    const message = renderAlreadyDone(out.duplicate);
+    if (ctx.json) ctx.printJson({ status: "duplicate", capture: out.duplicate, message });
+    else ctx.print(message);
+    return 0;
+  }
+  warnIfNotCommitted(ctx, out.sync);
+  const n = out.events.length;
+  if (ctx.json) {
+    ctx.printJson({ status: "undone", capture: null, deleted: out.events.map((e) => e.id), aliases_removed: [], events: out.events.map((e) => eventJson(e, e.id)), sync: syncJson(out.sync) });
+    return 0;
+  }
+  ctx.print([`Removed ${n} ${n === 1 ? "event" : "events"}`, ...renderEventGroups(out.events, out.metricOf), renderSyncLine(out.sync)].join("\n"));
   return 0;
 }

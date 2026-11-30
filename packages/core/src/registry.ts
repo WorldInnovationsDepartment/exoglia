@@ -2,7 +2,7 @@
 // deterministic name resolution, conflict reports and creation proposals
 // (README "Registry files", "Metric notes", "Name resolution").
 
-import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio, mixedScriptWord, skeleton } from "./fold.ts";
+import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio, mixedScriptWord, skeleton, tokenSimilarity } from "./fold.ts";
 import { metricNotePath, parseMetricNote, validateMetricProperties } from "./frontmatter.ts";
 import { isMetricId } from "./records.ts";
 import type {
@@ -11,6 +11,7 @@ import type {
   EntityDef,
   EntityRecord,
   Located,
+  MergeRecord,
   MetricDef,
   Problem,
   RegistryRecord,
@@ -66,22 +67,68 @@ export type NameResolution<T> =
   | { kind: "none" };
 
 /** An entity declaration as the importer and proposals see it. */
-export type EntityDeclaration = { metric: string; entity_kind: string; name: string; tags: string[]; aliases: string[] };
+export type EntityDeclaration = {
+  metric: string;
+  entity_kind: string;
+  name: string;
+  tags: string[];
+  aliases: string[];
+  description?: string;
+  facets?: Record<string, string>;
+};
+
+/** A merge currently in effect (not withdrawn, both ends declared, not ignored as part of a cycle). */
+export type MergeInEffect = {
+  metric: string;
+  entity_kind: string;
+  /** The merged entity's canonical name (as declared). */
+  from: string;
+  /** The direct target's canonical name (as declared); see `end` for where the chain stops. */
+  into: string;
+  /** Canonical name of the entity the chain of merges ends at. */
+  end: string;
+  /** Capture that made the merge, when recorded. */
+  capture?: string;
+  /** Id of the `merge` record in effect. */
+  id: string;
+  src: string;
+  file: string;
+  line: number;
+};
 
 export interface Registry {
   /** Merged metrics, sorted by metric id. Aliases = note aliases + learned aliases in effect. */
   readonly metrics: readonly MetricDef[];
-  /** Merged entities, sorted by metric, kind, name. Aliases = declared + learned in effect. */
+  /**
+   * Entities that are not merged into another, sorted by metric, kind, name. Aliases = declared +
+   * learned in effect + the names and aliases of every entity whose merges end here.
+   */
   readonly entities: readonly EntityDef[];
   /** Learned aliases in effect, sorted by record id. */
   readonly learnedAliases: readonly LearnedAlias[];
+  /** Merges in effect, sorted by record id. */
+  readonly merges: readonly MergeInEffect[];
   /** Every problem, severity `warning`, sorted by file, line, code. */
   readonly problems: readonly Problem[];
   metric(id: string): MetricDef | undefined;
-  /** The merged entity for (metric, kind, name), the name matched folded. */
+  /**
+   * The declared entity (metric, kind, name), the name matched folded against canonical names
+   * only. A merged-away entity is returned too, with `merged_into` set.
+   */
   entity(metric: string, kind: string, name: string): EntityDef | undefined;
-  /** Entities of a metric (of one kind when given). */
+  /** Entities of a metric (of one kind when given) that are not merged away. */
   entitiesOf(metric: string, kind?: string): EntityDef[];
+  /**
+   * The entity a name resolves to EXACTLY (canonical name, declared or learned alias, or a name of
+   * a merged entity, folded), merges followed; undefined when the name is unknown or ambiguous.
+   * This is what the views use to show canonical names.
+   */
+  canonicalEntity(metric: string, name: string, kind?: string): EntityDef | undefined;
+  /**
+   * The canonical names from a declared entity through its merges in effect to the entity they end
+   * at (`[name]` when it is not merged); empty when (metric, kind, name) is not declared.
+   */
+  mergeChain(metric: string, kind: string, name: string): string[];
   /** Resolves a free-form metric name against every metric id, title and alias. */
   resolveMetric(name: string): NameResolution<MetricDef>;
   /**
@@ -120,6 +167,8 @@ type EntityGroup = {
   records: Located<EntityRecord>[];
   winner: Located<EntityRecord>;
   learned: LearnedAlias[];
+  /** The winner's facets that the metric lists. */
+  facets: Record<string, string>;
 };
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -146,6 +195,18 @@ function entityKey(metric: string, kind: string, name: string): string {
 
 function sortedSet(xs: readonly string[]): string {
   return JSON.stringify([...new Set(xs)].sort(cmp));
+}
+
+function facetsKey(f: Readonly<Record<string, string>> | undefined): string {
+  return JSON.stringify(Object.entries(f ?? {}).sort((a, b) => cmp(a[0], b[0])));
+}
+
+function allowedText(allowed: readonly string[]): string {
+  return allowed.length === 0 ? "it lists no facets" : `allowed: ${allowed.join(", ")}`;
+}
+
+function mergeKey(metric: string, kind: string, from: string): string {
+  return entityKey(metric, kind, from);
 }
 
 function addString(t: Target<unknown>, text: string, tier: number, origin: Origin): void {
@@ -311,7 +372,7 @@ export function buildRegistry(input: RegistryInput): Registry {
       g.records.push(loc);
       g.winner = loc; // records are in id order
     } else
-      groups.set(key, { key, metric: rec.metric, kind: rec.entity_kind, folded: fold(rec.name), records: [loc], winner: loc, learned: [] });
+      groups.set(key, { key, metric: rec.metric, kind: rec.entity_kind, folded: fold(rec.name), records: [loc], winner: loc, learned: [], facets: {} });
   }
 
   for (const g of groups.values()) {
@@ -327,10 +388,17 @@ export function buildRegistry(input: RegistryInput): Registry {
         ),
       );
     }
-    // Different writers, different tags.
+    // Different writers, different tags (or facets).
     const w = g.winner;
     const wTags = sortedSet(w.record.tags);
-    const other = g.records.find((r) => r.record.src !== w.record.src && sortedSet(r.record.tags) !== wTags);
+    // A declaration the winner replaces on purpose (directly or through a chain) is no conflict.
+    const replaced = new Set<string>();
+    const byId = new Map(g.records.map((r) => [r.record.id, r.record]));
+    for (let id = w.record.replaces; id !== undefined && !replaced.has(id); id = byId.get(id)?.replaces) replaced.add(id);
+    const rivals = g.records.filter((r) => r.record.src !== w.record.src && !replaced.has(r.record.id));
+    const other = rivals.find((r) => sortedSet(r.record.tags) !== wTags);
+    const wFacets = facetsKey(w.record.facets);
+    const otherFacets = other ? undefined : rivals.find((r) => facetsKey(r.record.facets) !== wFacets);
     if (other)
       problems.push(
         warn(
@@ -340,6 +408,29 @@ export function buildRegistry(input: RegistryInput): Registry {
           w.line,
         ),
       );
+    else if (otherFacets)
+      problems.push(
+        warn(
+          "entity-conflict",
+          `entity ${JSON.stringify(w.record.name)} (${g.metric} ${g.kind}) is declared by ${w.record.src} with facets ${wFacets} and by ${otherFacets.record.src} at ${otherFacets.file}:${otherFacets.line} with facets ${facetsKey(otherFacets.record.facets)}; the later declaration ${w.record.id} wins`,
+          w.file,
+          w.line,
+        ),
+      );
+    // Facets the metric's note does not list: reported, and left out of the entity.
+    const allowed = def?.facets ?? [];
+    const unknown = Object.keys(w.record.facets ?? {}).filter((f) => !allowed.includes(f));
+    if (def && unknown.length > 0)
+      problems.push(
+        warn(
+          "unknown-facet",
+          `entity ${JSON.stringify(w.record.name)} (${g.metric} ${g.kind}) carries ${unknown.length === 1 ? "facet" : "facets"} ${unknown.join(", ")}, which ${def.path} does not list (${allowedText(allowed)}); ignored`,
+          w.file,
+          w.line,
+        ),
+      );
+    g.facets = {};
+    for (const [k, v] of Object.entries(w.record.facets ?? {})) if (allowed.includes(k)) g.facets[k] = v;
   }
   // Same name under different kinds of one metric, from different writers.
   const byName = new Map<string, EntityGroup[]>();
@@ -437,6 +528,105 @@ export function buildRegistry(input: RegistryInput): Registry {
   }
   reportConflicts("metric", metricTargets, problems);
 
+  // --- Merges -------------------------------------------------------------------------------
+  // Per merged entity (metric, kind, folded from): in effect while the greatest merge id is
+  // greater than the greatest merge-removed id. Both ends must be declared. In a cycle, the
+  // merge with the greatest id is ignored (on every clone, whatever the read order).
+  type MergeState = { add?: Located<MergeRecord>; removed?: string };
+  const mergeStates = new Map<string, MergeState>();
+  for (const l of records) {
+    const r = l.record;
+    if (r.kind !== "merge" && r.kind !== "merge-removed") continue;
+    const k = mergeKey(r.metric, r.entity_kind, r.from);
+    const st = mergeStates.get(k) ?? {};
+    if (r.kind === "merge") {
+      if (!st.add || r.id > st.add.record.id) st.add = l as Located<MergeRecord>;
+    } else if (st.removed === undefined || r.id > st.removed) st.removed = r.id;
+    mergeStates.set(k, st);
+  }
+  /** Direct merge edges in effect: source group key -> target group key and the record. */
+  const edges = new Map<string, { to: string; rec: Located<MergeRecord> }>();
+  for (const [k, st] of [...mergeStates].sort((a, b) => cmp(a[0], b[0]))) {
+    const a = st.add;
+    if (!a || (st.removed !== undefined && st.removed > a.record.id)) continue;
+    const r = a.record;
+    if (!noteDefs.has(r.metric)) continue; // reported as undeclared-metric
+    const to = entityKey(r.metric, r.entity_kind, r.into);
+    const missing = [groups.has(k) ? null : `source ${JSON.stringify(r.from)}`, groups.has(to) ? null : `target ${JSON.stringify(r.into)}`].filter(
+      (x): x is string => x !== null,
+    );
+    if (missing.length > 0) {
+      problems.push(
+        warn(
+          "merge-undeclared",
+          `merge ${r.id} of ${JSON.stringify(r.from)} into ${JSON.stringify(r.into)} (${r.metric} ${r.entity_kind}) names an undeclared ${missing.join(" and an undeclared ")}; ignored`,
+          a.file,
+          a.line,
+        ),
+      );
+      continue;
+    }
+    edges.set(k, { to, rec: a });
+  }
+  // Cycles: the merge graph has at most one outgoing edge per entity, so each component holds at
+  // most one cycle; drop its greatest merge id and look again.
+  for (;;) {
+    let found: string[] | null = null;
+    for (const start of [...edges.keys()].sort(cmp)) {
+      const seen: string[] = [];
+      let cur: string | undefined = start;
+      while (cur !== undefined && !seen.includes(cur)) {
+        seen.push(cur);
+        cur = edges.get(cur)?.to;
+      }
+      if (cur !== undefined) {
+        found = seen.slice(seen.indexOf(cur));
+        break;
+      }
+    }
+    if (found === null) break;
+    const cycle = found.map((k) => edges.get(k)!).sort((a, b) => cmp(a.rec.record.id, b.rec.record.id));
+    const drop = cycle[cycle.length - 1]!;
+    const path = found.map((k) => groups.get(k)!.winner.record.name);
+    const r = drop.rec.record;
+    problems.push(
+      warn(
+        "merge-cycle",
+        `merges form a cycle (${[...path, path[0]].map((n) => JSON.stringify(n)).join(" -> ")}) in ${r.metric} ${r.entity_kind}; the latest of them, merge ${r.id} of ${JSON.stringify(r.from)} into ${JSON.stringify(r.into)}, is ignored`,
+        drop.rec.file,
+        drop.rec.line,
+      ),
+    );
+    edges.delete(mergeKey(r.metric, r.entity_kind, r.from));
+  }
+  const endOf = (k: string): string => {
+    let cur = k;
+    for (let e = edges.get(cur); e !== undefined; e = edges.get(cur)) cur = e.to;
+    return cur;
+  };
+  const chainOf = (k: string): string[] => {
+    const out = [k];
+    for (let e = edges.get(k); e !== undefined; e = edges.get(e.to)) out.push(e.to);
+    return out;
+  };
+  const merges: MergeInEffect[] = [...edges].map(([from, e]) => {
+    const r = e.rec.record;
+    const m: MergeInEffect = {
+      metric: r.metric,
+      entity_kind: r.entity_kind,
+      from: groups.get(from)!.winner.record.name,
+      into: groups.get(e.to)!.winner.record.name,
+      end: groups.get(endOf(from))!.winner.record.name,
+      id: r.id,
+      src: r.src,
+      file: e.rec.file,
+      line: e.rec.line,
+    };
+    if (r.capture !== undefined) m.capture = r.capture;
+    return m;
+  });
+  merges.sort((a, b) => cmp(a.id, b.id));
+
   // --- Merged entities ----------------------------------------------------------------------
   const entities: EntityDef[] = [];
   const entityTargets = new Map<string, Target<EntityDef>[]>(); // by metric
@@ -444,23 +634,62 @@ export function buildRegistry(input: RegistryInput): Registry {
   const sortedGroups = [...groups.values()].sort(
     (a, b) => cmp(a.metric, b.metric) || cmp(a.kind, b.kind) || cmp(a.winner.record.name, b.winner.record.name),
   );
+  /** Live group key -> the groups merged into it (directly or through a chain), sorted by name. */
+  const mergedInto = new Map<string, EntityGroup[]>();
   for (const g of sortedGroups) {
-    const w = g.winner;
-    const def: EntityDef = {
+    if (!edges.has(g.key)) continue;
+    const end = endOf(g.key);
+    mergedInto.set(end, [...(mergedInto.get(end) ?? []), g]);
+  }
+  const defOf = (g: EntityGroup, aliases: string[]): EntityDef => {
+    const w = g.winner.record;
+    const hasFacets = Object.keys(g.facets).length > 0;
+    return {
       metric: g.metric,
       kind: g.kind,
-      name: w.record.name,
-      tags: [...w.record.tags],
-      aliases: mergeAliases(w.record.aliases, g.learned.map((l) => l.alias), [w.record.name]),
-      src: w.record.src,
-      recorded_at: w.record.recorded_at,
+      name: w.name,
+      tags: hasFacets ? Object.values(g.facets) : [...w.tags],
+      aliases,
+      description: w.description ?? null,
+      facets: { ...g.facets },
+      src: w.src,
+      recorded_at: w.recorded_at,
     };
+  };
+  for (const g of sortedGroups) {
+    const w = g.winner;
+    if (edges.has(g.key)) {
+      const def = defOf(g, mergeAliases(w.record.aliases, g.learned.map((l) => l.alias), [w.record.name]));
+      def.merged_into = groups.get(endOf(g.key))!.winner.record.name;
+      entityByKey.set(g.key, { def, group: g });
+      continue;
+    }
+    const merged = mergedInto.get(g.key) ?? [];
+    const def = defOf(
+      g,
+      mergeAliases(
+        w.record.aliases,
+        [
+          ...g.learned.map((l) => l.alias),
+          ...merged.flatMap((m) => [m.winner.record.name, ...m.winner.record.aliases, ...m.learned.map((l) => l.alias)]),
+        ],
+        [w.record.name],
+      ),
+    );
     entities.push(def);
     entityByKey.set(g.key, { def, group: g });
     const t: Target<EntityDef> = { value: def, canonical: `${def.name}\u0000${def.kind}`, strings: [], learned: new Map() };
     addString(t, def.name, TIER_ID, { file: w.file, line: w.line, what: "entity name" });
     for (const a of w.record.aliases) addString(t, a, TIER_ALIAS, { file: w.file, line: w.line, what: `alias ${JSON.stringify(a)}` });
     for (const l of g.learned) addString(t, l.alias, TIER_LEARNED, { file: l.file, line: l.line, what: `learned alias ${JSON.stringify(l.alias)}`, id: l.id });
+    for (const m of merged) {
+      const mw = m.winner;
+      const what = `merged entity ${JSON.stringify(mw.record.name)}`;
+      addString(t, mw.record.name, TIER_ALIAS, { file: mw.file, line: mw.line, what });
+      for (const a of mw.record.aliases) addString(t, a, TIER_ALIAS, { file: mw.file, line: mw.line, what: `alias ${JSON.stringify(a)} of ${what}` });
+      for (const l of m.learned)
+        addString(t, l.alias, TIER_LEARNED, { file: l.file, line: l.line, what: `learned alias ${JSON.stringify(l.alias)} of ${what}`, id: l.id });
+    }
     entityTargets.set(g.metric, [...(entityTargets.get(g.metric) ?? []), t]);
   }
   for (const [metric, targets] of [...entityTargets].sort((a, b) => cmp(a[0], b[0])))
@@ -471,18 +700,28 @@ export function buildRegistry(input: RegistryInput): Registry {
   );
 
   const metricById = new Map(metrics.map((m) => [m.metric, m]));
+  const resolveEntity = (metric: string, name: string, kind?: string): NameResolution<EntityDef> =>
+    resolveIn((entityTargets.get(metric) ?? []).filter((t) => kind === undefined || t.value.kind === kind), name);
 
   return {
     metrics,
     entities,
     learnedAliases: learned,
+    merges,
     problems,
     metric: (id) => metricById.get(id),
     entity: (metric, kind, name) => entityByKey.get(entityKey(metric, kind, name))?.def,
     entitiesOf: (metric, kind) => entities.filter((e) => e.metric === metric && (kind === undefined || e.kind === kind)),
+    canonicalEntity: (metric, name, kind) => {
+      const r = resolveEntity(metric, name, kind);
+      return r.kind === "exact" ? r.target : undefined;
+    },
+    mergeChain: (metric, kind, name) => {
+      const k = entityKey(metric, kind, name);
+      return groups.has(k) ? chainOf(k).map((x) => groups.get(x)!.winner.record.name) : [];
+    },
     resolveMetric: (name) => resolveIn(metricTargets, name),
-    resolveEntity: (metric, name, kind) =>
-      resolveIn((entityTargets.get(metric) ?? []).filter((t) => kind === undefined || t.value.kind === kind), name),
+    resolveEntity: (metric, name, kind) => resolveEntity(metric, name, kind),
     aliasesLearnedBy: (capture) => learned.filter((l) => l.capture === capture),
     hasEntityDeclaration: (decl) => {
       const hit = entityByKey.get(entityKey(decl.metric, decl.entity_kind, decl.name));
@@ -654,16 +893,47 @@ export type EntityProposalInput = {
   /** Defaults to the metric's `entity`. */
   entity_kind?: string;
   name: string;
-  suggest?: { tags?: string[]; aliases?: string[] };
+  suggest?: { tags?: string[]; aliases?: string[]; description?: string; facets?: Record<string, string> };
+  /**
+   * Canonical name of an entity whose own names do not count for the look-alike rule (a rename:
+   * "squats" to "squat" may look like the entity it replaces).
+   */
+  ignoreLookAlikeOf?: string;
 };
+
+/**
+ * Problems (severity error, code `unknown-facet` or `bad-facet`) of facets proposed for an entity
+ * of `metric`: every facet name must be listed in the metric note's `facets`, and every value must
+ * be a non-empty string. The error names the allowed facets.
+ */
+export function checkEntityFacets(metric: Pick<MetricDef, "metric" | "facets" | "path">, facets: Readonly<Record<string, unknown>>): Problem[] {
+  const allowed = metric.facets ?? [];
+  const out: Problem[] = [];
+  for (const [k, v] of Object.entries(facets)) {
+    if (!allowed.includes(k))
+      out.push(
+        perr(
+          "unknown-facet",
+          `facet ${JSON.stringify(k)} is not listed by metric ${metric.metric} (${allowed.length === 0 ? "its note lists no facets" : `allowed facets: ${allowed.join(", ")}`})`,
+          `facets.${k}`,
+        ),
+      );
+    else if (typeof v !== "string" || v.trim() === "")
+      out.push(perr("bad-facet", `facet ${JSON.stringify(k)} needs one non-empty text value`, `facets.${k}`));
+  }
+  return out;
+}
 
 /**
  * Proposes a new entity declaration under a metric: canonical name via `canonicalEntityName`,
  * tags and aliases from `suggest` (trimmed, de-duplicated; aliases folding like the name are
  * dropped). Rejected when the metric is not declared or declares no entity kind, when the kind
  * differs from the metric's, or when the name or an alias already names an entity of the metric.
+ * `suggest.facets` must be listed by the metric note (see `checkEntityFacets`); `suggest.description`
+ * is kept trimmed when not empty. A name of an entity merged into another counts as taken by the
+ * entity it is merged into.
  * Problem codes (severity error): `undeclared-metric`, `no-entity-kind`, `entity-kind-mismatch`,
- * `bad-name`, `entity-exists`, `alias-conflict`.
+ * `bad-name`, `entity-exists`, `alias-conflict`, `unknown-facet`, `bad-facet`.
  */
 export function proposeEntity(registry: Registry, input: EntityProposalInput): Result<EntityDeclaration> {
   const m = registry.metric(input.metric);
@@ -681,6 +951,11 @@ export function proposeEntity(registry: Registry, input: EntityProposalInput): R
 
   const tags = [...new Set((input.suggest?.tags ?? []).map((t) => t.trim()).filter((t) => t !== ""))];
   const aliases = mergeAliases((input.suggest?.aliases ?? []).map((a) => a.trim()), [], [name]);
+  const facetProblems = checkEntityFacets(m, input.suggest?.facets ?? {});
+  if (facetProblems.length > 0) return { ok: false, problems: facetProblems };
+  const facets: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input.suggest?.facets ?? {})) facets[k] = v.trim();
+  const description = input.suggest?.description?.trim();
 
   const problems: Problem[] = [];
   const existing = registry.entity(m.metric, kind, name);
@@ -703,7 +978,10 @@ export function proposeEntity(registry: Registry, input: EntityProposalInput): R
   if (problems.length === 0) {
     const look = lookAlike(
       name,
-      registry.entitiesOf(m.metric).flatMap((e) => [e.name, ...e.aliases].map((str) => ({ str, owner: e.name }))),
+      registry
+        .entitiesOf(m.metric)
+        .filter((e) => input.ignoreLookAlikeOf === undefined || fold(e.name) !== fold(input.ignoreLookAlikeOf))
+        .flatMap((e) => [e.name, ...e.aliases].map((str) => ({ str, owner: e.name }))),
     );
     if (look)
       problems.push(
@@ -720,7 +998,10 @@ export function proposeEntity(registry: Registry, input: EntityProposalInput): R
     if (mixed) problems.push(mixed);
   }
   if (problems.length > 0) return { ok: false, problems };
-  return { ok: true, value: { metric: m.metric, entity_kind: kind, name, tags, aliases } };
+  const value: EntityDeclaration = { metric: m.metric, entity_kind: kind, name, tags, aliases };
+  if (description) value.description = description;
+  if (Object.keys(facets).length > 0) value.facets = facets;
+  return { ok: true, value };
 }
 
 /** `mixed-script-name` when a word of a new name mixes Latin with Cyrillic or Greek letters. */
@@ -773,6 +1054,11 @@ export function aliasRecordIds(
  * Ids of every `entity` declaration of the same entity (metric, kind, name folded). A new
  * declaration wins only when its id is greater than all of them.
  */
+/** Id of the declaration in effect for an entity (the greatest), for `replaces`; undefined when none. */
+export function entityWinnerId(records: readonly Located<RegistryRecord>[], e: { metric: string; entity_kind: string; name: string }): string | undefined {
+  return entityRecordIds(records, e).sort().pop();
+}
+
 export function entityRecordIds(records: readonly Located<RegistryRecord>[], e: { metric: string; entity_kind: string; name: string }): string[] {
   const k = entityKey(e.metric, e.entity_kind, e.name);
   const out: string[] = [];
@@ -781,4 +1067,110 @@ export function entityRecordIds(records: readonly Located<RegistryRecord>[], e: 
     if (r.kind === "entity" && entityKey(r.metric, r.entity_kind, r.name) === k) out.push(r.id);
   }
   return out;
+}
+
+/**
+ * Ids of every `merge` and `merge-removed` record of the same merged entity (metric, kind, `from`
+ * folded). A new `merge` record is in effect only when its id is greater than all of them, and a
+ * new `merge-removed` withdraws the merge only when its id is greater than every `merge` id.
+ */
+export function mergeRecordIds(records: readonly Located<RegistryRecord>[], m: { metric: string; entity_kind: string; from: string }): string[] {
+  const k = mergeKey(m.metric, m.entity_kind, m.from);
+  const out: string[] = [];
+  for (const l of records) {
+    const r = l.record;
+    if ((r.kind === "merge" || r.kind === "merge-removed") && mergeKey(r.metric, r.entity_kind, r.from) === k) out.push(r.id);
+  }
+  return out;
+}
+
+/**
+ * Whether merging `from` into `into` would close a cycle with the merges in effect: returns the
+ * cycle as canonical names (`[from, …, from]`), or null when it would not. A merge of an entity
+ * into itself is a cycle of one. Names are matched folded against declared canonical names.
+ */
+export function mergeWouldCycle(registry: Registry, m: { metric: string; entity_kind: string; from: string; into: string }): string[] | null {
+  const from = registry.entity(m.metric, m.entity_kind, m.from);
+  const fromName = from?.name ?? m.from;
+  if (fold(m.from) === fold(m.into)) return [fromName, fromName];
+  const chain = registry.mergeChain(m.metric, m.entity_kind, m.into);
+  const i = chain.findIndex((n) => fold(n) === fold(m.from));
+  return i < 0 ? null : [fromName, ...chain.slice(0, i), fromName];
+}
+
+/** One candidate entity for a name, as the agent sees it. */
+export type EntityCandidate = {
+  name: string;
+  kind: string;
+  description: string | null;
+  facets: Record<string, string>;
+  /** Every other name that resolves to it. */
+  aliases: string[];
+  /** Similarity to the name asked about (1 for an exact but ambiguous match); absent for the rest. */
+  score?: number;
+  /** The candidate string that scored best. */
+  matched?: string;
+};
+
+/**
+ * The candidates for an entity name of a metric: the close matches first (best first, as
+ * `resolveEntity` ranks them; every exact match when the name is ambiguous), then the entities
+ * that share a word with the name (`tokenSimilarity`, a misspelt word counts: "bech press" ranks
+ * both bench presses here), best first, then every other entity of the metric (not merged away)
+ * by name. Each entity appears once. Ranking only: nothing here resolves a name.
+ */
+export function entityCandidates(registry: Registry, metric: string, name: string, kind?: string): EntityCandidate[] {
+  const of = (e: EntityDef): EntityCandidate => ({
+    name: e.name,
+    kind: e.kind,
+    description: e.description,
+    facets: { ...e.facets },
+    aliases: [...e.aliases],
+  });
+  const r = registry.resolveEntity(metric, name, kind);
+  const close: EntityCandidate[] = [];
+  if (r.kind === "exact") close.push({ ...of(r.target), score: 1, matched: r.matched });
+  else if (r.kind === "close") for (const c of [r.best, ...r.others]) close.push({ ...of(c.target), score: c.score, matched: c.matched });
+  const seen = new Set(close.map((c) => `${c.kind}\u0000${fold(c.name)}`));
+  const q = fold(name);
+  const words: EntityCandidate[] = [];
+  const rest: EntityCandidate[] = [];
+  for (const e of registry.entitiesOf(metric, kind)) {
+    if (seen.has(`${e.kind}\u0000${fold(e.name)}`)) continue;
+    let best = 0;
+    let matched = e.name;
+    for (const s of [e.name, ...e.aliases]) {
+      const t = tokenSimilarity(q, fold(s));
+      if (t > best) {
+        best = t;
+        matched = s;
+      }
+    }
+    if (best > 0) words.push({ ...of(e), score: Math.round(best * 1000) / 1000, matched });
+    else rest.push(of(e));
+  }
+  words.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.name, b.name));
+  return [...close, ...words, ...rest];
+}
+
+/** One candidate metric for a name, as the agent sees it. */
+export type MetricCandidate = {
+  metric: string;
+  title: string;
+  value_type: string;
+  unit: string | null;
+  aliases: string[];
+  score?: number;
+  matched?: string;
+};
+
+/** The candidates for a metric name: close matches first (as `resolveMetric` ranks them), then the other metrics by id. */
+export function metricCandidates(registry: Registry, name: string): MetricCandidate[] {
+  const of = (m: MetricDef): MetricCandidate => ({ metric: m.metric, title: m.title, value_type: m.value_type, unit: m.unit ?? null, aliases: [...m.aliases] });
+  const r = registry.resolveMetric(name);
+  const close: MetricCandidate[] = [];
+  if (r.kind === "exact") close.push({ ...of(r.target), score: 1, matched: r.matched });
+  else if (r.kind === "close") for (const c of [r.best, ...r.others]) close.push({ ...of(c.target), score: c.score, matched: c.matched });
+  const seen = new Set(close.map((c) => c.metric));
+  return [...close, ...registry.metrics.filter((m) => !seen.has(m.metric)).map(of)];
 }

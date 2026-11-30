@@ -10,7 +10,8 @@
 //
 // Order: new metric notes, then the registry file, then the event file (the capture and all of
 // its events go in with ONE append), then commit and sync. If anything before the event append
-// fails, no event is written. applyWrite runs assertWritableRepo() again as a backstop before
+// fails, no event is written; if the event append fails, the registry lines of this call are
+// taken back (the file is truncated to its size before them). applyWrite runs assertWritableRepo() again as a backstop before
 // its first write, and refuses a new metric note whose path git ignores (it could never be
 // committed). A file-system error while writing is an EnvironmentError (`write-failed`, exit 2).
 //
@@ -31,7 +32,7 @@
 //     uncommitted edits is the user's work in progress and is never included.
 // A plan with nothing new to write still commits such leftovers when there are any.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createUlidFactory, isMetricId, parseMetricNote, serializeRecords, ulidTime, type LogRecord, type RegistryRecord } from "@exoglia/core";
 import { appendBatch } from "./append.ts";
@@ -441,6 +442,16 @@ function fsErrorCode(e: unknown): string | undefined {
   return typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : undefined;
 }
 
+/** Restores a file to its size before this call's append (removes it when the append created it). */
+function rollBack(before: { abs: string; size: number | null }): void {
+  try {
+    if (before.size === null) rmSync(before.abs, { force: true });
+    else truncateSync(before.abs, before.size);
+  } catch {
+    /* best effort: the lines stay as an uncommitted leftover */
+  }
+}
+
 /** Runs one write step; a file-system failure becomes a one-line EnvironmentError (exit 2). */
 function writeStep<T>(what: string, f: () => T): T {
   try {
@@ -494,15 +505,25 @@ export async function applyWrite(ctx: Context, plan: WritePlan): Promise<WriteRe
     paths.push(note.path);
   }
   testFailAfter("notes");
+  let registryBefore: { abs: string; size: number | null } | null = null;
   if (plan.registryRecords.length > 0) {
     const rel = registryFilePath(plan.writer);
-    writeStep(rel, () => appendBatch(absPath(ctx, rel), serializeRecords(plan.registryRecords)));
+    const abs = absPath(ctx, rel);
+    registryBefore = { abs, size: existsSync(abs) ? statSync(abs).size : null };
+    writeStep(rel, () => appendBatch(abs, serializeRecords(plan.registryRecords)));
     paths.push(rel);
   }
   testFailAfter("registry");
   if (plan.logRecords.length > 0) {
     const rel = eventFilePath(plan.writer, ctx.now());
-    writeStep(rel, () => appendBatch(absPath(ctx, rel), serializeRecords(plan.logRecords)));
+    try {
+      writeStep(rel, () => appendBatch(absPath(ctx, rel), serializeRecords(plan.logRecords)));
+    } catch (e) {
+      // The events could not be appended: take back the registry lines this call appended, so
+      // an alias or entity never stays behind without the events that taught it.
+      if (registryBefore !== null) rollBack(registryBefore);
+      throw e;
+    }
     paths.push(rel);
   }
   testFailAfter("events");

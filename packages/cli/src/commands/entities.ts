@@ -8,7 +8,9 @@ import { loadVault, readerWarning } from "../store.ts";
 
 export const HELP = `Usage: exo entities [--metric <id>] [--json]
 
-Lists entities (exercises, books, foods) with their kind, tags and aliases.
+Lists entities (exercises, books) with their kind, description, facets, tags and every other
+name that resolves to them (aliases, learned aliases, names of entities merged into them).
+Entities merged into another are not listed on their own.
   --metric ID  only the entities of one declared metric
   --json       {"status":"ok","entities":[...]}`;
 
@@ -38,10 +40,33 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   for (const p of vault.registry.problems) ctx.warn(`warning: ${p.message}`);
   const entities = metric === undefined ? [...vault.registry.entities] : vault.registry.entitiesOf(metric);
   if (ctx.json) {
-    ctx.printJson({ status: "ok", entities });
+    ctx.printJson({
+      status: "ok",
+      entities: entities.map((e) => ({
+        metric: e.metric,
+        kind: e.kind,
+        name: e.name,
+        description: e.description,
+        facets: e.facets,
+        tags: e.tags,
+        aliases: e.aliases,
+        src: e.src,
+        recorded_at: e.recorded_at,
+      })),
+    });
     return 0;
   }
-  const rows = entities.map((e) => [e.metric, e.kind, e.name, e.tags.join(", "), e.aliases.join(", ")]);
-  ctx.print(formatMarkdownTable(["metric", "kind", "name", "tags", "aliases"], rows));
+  const rows = entities.map((e) => [
+    e.metric,
+    e.kind,
+    e.name,
+    e.description ?? "",
+    Object.entries(e.facets)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", "),
+    e.tags.join(", "),
+    e.aliases.join(", "),
+  ]);
+  ctx.print(formatMarkdownTable(["metric", "kind", "name", "description", "facets", "tags", "aliases"], rows));
   return 0;
 }

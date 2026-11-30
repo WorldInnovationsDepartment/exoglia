@@ -1,6 +1,7 @@
-// Name resolution end to end through `exo log` and `exo confirm`: no question the user cannot get
-// out of (ambiguous names, new names close to existing ones, typos in metric ids), and inputs that
-// are rejected (names without letters or digits, `at` outside the accepted window, `tz` case).
+// Name resolution end to end through `exo log` and `exo confirm`: a name without an exact match
+// is returned as unresolved and decided by the hint of the batch sent again (ambiguous names, new
+// names close to existing ones, typos in metric ids); only a new metric is confirmed; and inputs
+// that are rejected (names without letters or digits, `at` outside the accepted window, `tz` case).
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
@@ -45,17 +46,21 @@ function noteBytes(v: TestVault): Record<string, string> {
 
 const PRESSES = { a: [{ name: "bench press", aliases: ["press"] }], b: [{ name: "overhead press", aliases: ["press"] }] };
 
+const unresolvedLine = (stdout: string) => stdout.split("\n").find((l) => /^\d+\. /.test(l)) ?? "";
+
 describe("1. a name that matches several entities exactly", () => {
-  test("the question says it is ambiguous; confirming it resolves the name for good, and no metric note changes", async () => {
+  test("it is unresolved and names both; the hint of the batch sent again resolves the name for good, and no metric note changes", async () => {
     const v = makeVault();
     seedRegistry(v, PRESSES);
     const notes = noteBytes(v);
 
     const r = await log(v, { text: "press 5x60", events: [set("press", 5, 60)] });
     expect(r.code).toBe(0);
-    expect(decisionLines(r.stdout)).toEqual(['1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?']);
+    expect(unresolvedLine(r.stdout)).toBe('1. exercise "press" (gym.set, event 1): it names more than one. Candidates:');
+    expect(r.stdout).toContain('   - "bench press"; also "press"\n   - "overhead press"; also "press"');
+    expect(events(v)).toEqual([]);
 
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    const c = await log(v, { text: "press 5x60", events: [set("press", 5, 60, { same_as: "bench press" })] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(c.stdout).toContain('Learned: "press" = "bench press" (gym.set exercise)');
@@ -70,12 +75,10 @@ describe("1. a name that matches several entities exactly", () => {
     expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["bench press", "bench press"]);
   });
 
-  test("same_as naming one of the candidates asks about that one, and confirming it sticks", async () => {
+  test("same_as naming the other candidate sticks", async () => {
     const v = makeVault();
     seedRegistry(v, PRESSES);
-    const r = await log(v, { text: "press 5x40", events: [set("press", 5, 40, { same_as: "overhead press" })] });
-    expect(decisionLines(r.stdout)).toEqual(['1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "overhead press"?']);
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    const c = await log(v, { text: "press 5x40", events: [set("press", 5, 40, { same_as: "overhead press" })] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     const again = await log(v, { text: "press 5x42", events: [set("press", 5, 42)] });
@@ -98,7 +101,7 @@ function aliasLine(src: string, alias: string, metric: string, entity?: { kind: 
 }
 
 describe("1b. a name two clones each taught a different answer", () => {
-  test("confirming an entity name removes the other learned alias; the name then resolves at once", async () => {
+  test("the hint for an entity name removes the other learned alias; the name then resolves at once", async () => {
     const v = makeVault();
     // Two writers declared the exercises and, before they synced, each learned "press" differently.
     v.write("Metrics/registry/mac.jsonl", `${entityLine("mac", { name: "bench press" })}\n${aliasLine("mac", "press", "gym.set", { kind: "exercise", name: "bench press" })}\n`);
@@ -111,10 +114,10 @@ describe("1b. a name two clones each taught a different answer", () => {
     const before = await v.exo(["check"]);
     expect(before.stdout).toContain("alias-conflict");
 
-    const r = await log(v, { text: "press 5x40", events: [set("press", 5, 40, { same_as: "overhead press" })] });
-    expect(decisionLines(r.stdout)).toEqual(['1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "overhead press"?']);
+    const r = await log(v, { text: "press 5x40", events: [set("press", 5, 40)] });
+    expect(unresolvedLine(r.stdout)).toBe('1. exercise "press" (gym.set, event 1): it names more than one. Candidates:');
     const macBefore = v.lines("Metrics/registry/mac.jsonl").length;
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    const c = await log(v, { text: "press 5x40", events: [set("press", 5, 40, { same_as: "overhead press" })] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["overhead press"]);
@@ -135,7 +138,7 @@ describe("1b. a name two clones each taught a different answer", () => {
     expect(after.code).toBe(0);
   });
 
-  test("when no learned alias points at the answer, confirm learns it and removes the others", async () => {
+  test("when no learned alias points at the answer, the hint learns it and removes the others", async () => {
     const v = makeVault();
     // Two exercises declare "press"; two others were taught "press" on two other clones.
     v.write(
@@ -153,9 +156,9 @@ describe("1b. a name two clones each taught a different answer", () => {
     v.git(["commit", "-q", "-m", "seed registry"]);
 
     const r = await log(v, { text: "press 5x100", events: [set("press", 5, 100)] });
-    expect(decisionLines(r.stdout)[0]).toContain('did you mean "bench press"?');
+    expect(unresolvedLine(r.stdout)).toContain("it names more than one");
     const macBefore = v.lines("Metrics/registry/mac.jsonl").length;
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    const c = await log(v, { text: "press 5x100", events: [set("press", 5, 100, { same_as: "bench press" })] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(c.stdout).toContain('Learned: "press" = "bench press" (gym.set exercise)');
@@ -171,7 +174,7 @@ describe("1b. a name two clones each taught a different answer", () => {
     expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["bench press", "bench press"]);
   });
 
-  test("a metric name two clones taught differently: confirm removes the other learned alias", async () => {
+  test("a metric name two clones taught differently: the hint removes the other learned alias", async () => {
     const v = makeVault();
     v.write("Metrics/registry/mac.jsonl", `${aliasLine("mac", "fight", "sport.boxing")}\n`);
     v.write("Metrics/registry/phone.jsonl", `${aliasLine("phone", "fight", "sport.basketball")}\n`);
@@ -179,10 +182,10 @@ describe("1b. a name two clones each taught a different answer", () => {
     v.git(["commit", "-q", "-m", "seed registry"]);
     expect((await v.exo(["check"])).stdout).toContain("alias-conflict");
 
-    const r = await log(v, { text: "fight 30", events: [{ name: "fight", value: 30, unit: "min", same_as: "basketball" }] });
-    expect(decisionLines(r.stdout)).toHaveLength(1);
-    expect(decisionLines(r.stdout)[0]).toContain("sport.basketball");
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    const r = await log(v, { text: "fight 30", events: [{ name: "fight", value: 30, unit: "min" }] });
+    expect(unresolvedLine(r.stdout)).toBe('1. metric name "fight" (event 1): it names more than one. Candidates:');
+    expect(r.stdout).toContain('   - sport.basketball "Basketball" (duration in min)');
+    const c = await log(v, { text: "fight 30", events: [{ name: "fight", value: 30, unit: "min", same_as: "basketball" }] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(events(v).map((e) => e.metric)).toEqual(["sport.basketball"]);
@@ -208,8 +211,8 @@ describe("1b. a name two clones each taught a different answer", () => {
     v.git(["add", "-A"]);
     v.git(["commit", "-q", "-m", "seed registry"]);
     const r = await log(v, { text: "press 5x40", events: [set("press", 5, 40)] });
-    expect(decisionLines(r.stdout)).toEqual(['1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?']);
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    expect(unresolvedLine(r.stdout)).toContain("it names more than one");
+    const c = await log(v, { text: "press 5x40", events: [set("press", 5, 40, { same_as: "bench press" })] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(v.lines("Metrics/registry/mac.jsonl").slice(2)).toEqual([expect.objectContaining({ kind: "alias-removed", name: "overhead press" })]);
@@ -222,20 +225,17 @@ describe("1b. a name two clones each taught a different answer", () => {
 });
 
 describe("2. a new name close to an existing one", () => {
-  test('"triceps curl": question, then create: true proposes it, confirm creates it; "biceps curl" is untouched', async () => {
+  test('"triceps curl": unresolved with "biceps curl" first, then create: true creates it at once; "biceps curl" is untouched', async () => {
     const v = makeVault();
     seedRegistry(v, { seed: [{ name: "biceps curl", tags: ["arms"] }] });
     const ev = { metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10, kg: 20 } };
 
     const q = await log(v, { text: "triceps curl 10x20", events: [ev] });
-    expect(decisionLines(q.stdout)).toEqual(['1. "triceps curl" → did you mean "biceps curl"? (gym.set exercise)']);
-
-    const r = await log(v, { text: "triceps curl 10x20", events: [{ ...ev, create: true }] });
-    expect(r.code).toBe(0);
-    expect(decisionLines(r.stdout)).toEqual(['1. Create exercise "triceps curl" under gym.set']);
+    expect(unresolvedLine(q.stdout)).toBe('1. exercise "triceps curl" (gym.set, event 1): no exact match, similar names exist. Candidates:');
+    expect(q.stdout.split("\n")[2]).toBe('   - "biceps curl"');
     expect(events(v)).toEqual([]);
 
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    const c = await log(v, { text: "triceps curl 10x20", events: [{ ...ev, create: true }] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(c.stdout).toContain('Created exercise "triceps curl" under gym.set');
@@ -247,11 +247,12 @@ describe("2. a new name close to an existing one", () => {
     expect(events(v).map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["triceps curl", "biceps curl"]);
   });
 
-  test("a metric id close to an existing one: question, then create: true proposes it and confirm creates it", async () => {
+  test("a metric id close to an existing one: unresolved, then create: true proposes it and confirm creates it", async () => {
     const v = makeVault();
     const ev = { metric: "sport.rowing", value: 30, unit: "min" };
     const q = await log(v, { text: "rowing 30 min", events: [ev] });
-    expect(decisionLines(q.stdout)).toEqual(['1. "sport.rowing" → did you mean sport.boxing? (metric)']);
+    expect(unresolvedLine(q.stdout)).toBe('1. metric name "sport.rowing" (event 1): no exact match, similar names exist. Candidates:');
+    expect(q.stdout.split("\n")[2]).toBe('   - sport.boxing "Boxing" (duration in min); also "boxing", "boxing"');
 
     const r = await log(v, { text: "rowing 30 min", events: [{ ...ev, create: true }] });
     expect(decisionLines(r.stdout)).toEqual(['1. Create metric sport.rowing: duration in min, sum, alias "rowing"']);
@@ -274,12 +275,13 @@ describe("2. a new name close to an existing one", () => {
 });
 
 describe("3. a typo in a metric id", () => {
-  test("sport.boxin asks about sport.boxing; after confirm the event is stored under sport.boxing; nothing is created", async () => {
+  test("sport.boxin is unresolved with sport.boxing first; with same_as the event is stored under sport.boxing; nothing is created", async () => {
     const v = makeVault();
     const r = await log(v, { text: "boxing 90 min", events: [{ metric: "sport.boxin", value: 90, unit: "min" }] });
     expect(r.code).toBe(0);
-    expect(decisionLines(r.stdout)).toEqual(['1. "sport.boxin" → did you mean sport.boxing? (metric)']);
-    const c = await v.exo(["confirm", proposalOf(r.stdout)]);
+    expect(unresolvedLine(r.stdout)).toBe('1. metric name "sport.boxin" (event 1): no exact match, similar names exist. Candidates:');
+    expect(r.stdout.split("\n")[2]).toStartWith("   - sport.boxing ");
+    const c = await log(v, { text: "boxing 90 min", events: [{ metric: "sport.boxin", value: 90, unit: "min", same_as: "sport.boxing" }] });
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(events(v)).toEqual([expect.objectContaining({ metric: "sport.boxing", value: 90 })]);
@@ -287,10 +289,10 @@ describe("3. a typo in a metric id", () => {
     expect(v.lines("Metrics/registry/mac.jsonl").map((l) => l.kind)).toEqual(["alias"]);
   });
 
-  test("food.meals asks about food.meal", async () => {
+  test("food.meals is unresolved with food.meal first", async () => {
     const v = makeVault();
     const r = await log(v, { text: "soup 350", events: [{ metric: "food.meals", value: 350, unit: "kcal" }] });
-    expect(decisionLines(r.stdout)).toEqual(['1. "food.meals" → did you mean food.meal? (metric)']);
+    expect(r.stdout.split("\n")[2]).toStartWith("   - food.meal ");
   });
 
   test("sport.sparring (nothing close) is still a creation proposal; sport.boxin with create: true too", async () => {

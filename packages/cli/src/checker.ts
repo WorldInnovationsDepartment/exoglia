@@ -4,7 +4,8 @@
 // Rules (README "exo check"):
 //   file level   path shape (location, writer id in the name, iCloud artefacts), reader
 //                problems, `src` equals the writer id of the file name, every `metric` is declared
-//   whole log    dangling targets, duplicate ids, registry conflicts: warnings only
+//   whole log    dangling targets, duplicate ids, registry conflicts (merges included), events
+//                whose entity name resolves to no entity: warnings only
 
 import {
   parseEventFile,
@@ -404,6 +405,45 @@ export function wholeLogWarnings(vault: Vault, noteProblems: readonly Finding[])
   for (const p of vault.registry.problems) {
     if (p.code === "undeclared-metric" || isNoteProblem(p)) continue;
     out.push(fromProblem(p, "warning"));
+  }
+  out.push(...entityNameWarnings(vault));
+  return out;
+}
+
+/**
+ * `unresolved-entity`: a live event of a metric that declares an entity names one that no
+ * canonical name, alias or merged name resolves to exactly (or that names several). Located at
+ * the line that holds the event's live version (the event, or the supersede that corrected it).
+ */
+export function entityNameWarnings(vault: Vault): Finding[] {
+  const out: Finding[] = [];
+  const reg = vault.registry;
+  const where = new Map<string, { file: string; line: number; id: string }>();
+  for (const l of vault.eventRecords) {
+    const r = l.record;
+    const target = r.kind === "event" ? r.id : r.kind === "supersede" ? r.target : undefined;
+    if (target === undefined) continue;
+    const prev = where.get(target);
+    if (prev === undefined || r.kind === "supersede" && r.id > prev.id) where.set(target, { file: l.file, line: l.line, id: r.id });
+  }
+  for (const e of vault.log.events) {
+    const def = reg.metric(e.metric);
+    if (def === undefined || def.entity === null) continue;
+    const name = e.attrs[def.entity];
+    if (typeof name !== "string") continue;
+    const r = reg.resolveEntity(e.metric, name, def.entity);
+    if (r.kind === "exact") continue;
+    const at = where.get(e.id);
+    const why = r.kind === "close" && r.ambiguous ? `names more than one ${def.entity}` : `matches no ${def.entity} or alias`;
+    out.push(
+      finding(
+        "warning",
+        "unresolved-entity",
+        at?.file ?? "",
+        at?.line,
+        `event ${e.id} of ${e.metric} names ${def.entity} ${JSON.stringify(name)}, which ${why}; declare it, add an alias (exo alias add) or correct the event (exo fix)`,
+      ),
+    );
   }
   return out;
 }

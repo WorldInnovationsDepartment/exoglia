@@ -41,9 +41,10 @@ Do not repair the vault or git yourself.
    `exo undo` and `exo fix` need it too (see the flow): a redelivered "undo last" would otherwise remove a second, unrelated entry.
 3. Pass `at` whenever the user states or implies when it happened. Without it the event gets the
    time of sending, and a Saturday workout would land on Monday.
-4. When the tool answers `pending`, ask the user once, in the same conversation, and run
-   `exo confirm <proposal-id>` only after a clear yes. Confirming writes registry records and a
-   learned alias for good, so a guess would pollute the vocabulary.
+4. Only a new metric needs the user. When the tool answers `pending` (it proposes creating a metric), ask
+   once, in the same conversation, and run `exo confirm <proposal-id>` only after a clear yes: a new
+   metric adds a note to the vault for good. Everything else about names is yours to decide: never ask
+   the user about an exercise, a book, a food or an alias (see "Names").
 5. After success, reply with the tool's summary as printed, including the `Undo:` line. After a
    failure, relay the error and the fix it suggests. The user checks long dictations by scanning your reply.
 6. Answer questions only from `exo status` or `exo query`. Memory is stale and the files are not
@@ -64,22 +65,19 @@ Outcome of `exo log`:
 | status | you do |
 |---|---|
 | `logged` | Relay the summary and the `Undo:` line. Nothing else to ask. |
-| `pending` | Nothing is written. Ask the user once (all numbered questions in one message), wait, then act on the answer as below. The proposal expires in 24 h. |
+| `unresolved` | Exit 0. Nothing is written and nothing is parked. Some names have no exact match; the tool lists each with candidates. Decide yourself and resend the same batch with hints (see "Names"). Do not ask the user. |
+| `pending` | Nothing is written. A new metric needs the user's yes. Ask once, wait, then act on the answer as below. The proposal expires in 24 h. |
 | `duplicate` | Already logged earlier (same Telegram message). Say so; do not resend. |
 | `error` (exit 1) | Nothing is written; every problem is listed. If it is plainly your own batch mistake (a wrong field name), correct it and resend once. If a value is out of range or unclear, ask the user. |
 
-Each line of a `pending` question list is one of these:
+A `pending` question is `Create metric X under ...` (`1. Create metric sport.sparring: duration in min, sum, alias "sparring"`). Three answers:
 
-- `Create exercise "X" under gym.set` (also `book`, `item`, `metric`): something new. Yes: `exo confirm <proposal-id>`. No: log nothing and ask what they meant.
-- `"X" → did you mean "Y"? (gym.set exercise)`. Also for an undeclared metric id (`"sport.boxin" → did you mean sport.boxing? (metric)`)
-  and for a name that fits two things (`"press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?`). Three answers:
-  - "yes, that one": `exo confirm <proposal-id>`.
-  - "no, it is another existing thing": resend the same batch (same `text`, same `dedupe`) with `"same_as": "<that name>"` on the event.
-  - "no, it is new": resend the same batch with `"create": true` on the event (a new metric also needs `suggest`, below). The tool now proposes creating it; ask once more ("create it?") and on yes `exo confirm <proposal-id>`.
-- `"X" → same as "Y"? (…)`: your own `same_as`. Yes: `exo confirm <proposal-id>`.
+- "yes": `exo confirm <proposal-id>`.
+- "no, it is an existing metric": resend the same batch (same `text`, same `dedupe`) with `"same_as": "<metric id>"` on the event. It is logged and the alias is learned; no question remains.
+- "no" otherwise: log nothing and ask what they meant.
 
-A resent batch replaces the parked proposal and gets a new id: use the newest. Resending and confirming are safe in any order: if the names resolve meanwhile, the resent batch is logged and the proposal disappears, and `exo confirm` on an already logged batch answers `Already logged…` (exit 0). Treat `Already logged` and `Already done: this request was applied earlier` (a redelivered undo or fix, exit 0) as success: say it was already applied; never retry or report an error. Never retry a `pending` batch under a
-different invented name or metric to get past the question. For a long dictation you are unsure about, `exo log --dry-run` checks everything and writes nothing.
+A resent batch with the same `dedupe` replaces the parked proposal and gets a new id: use the newest. Resending and confirming are safe in any order: if the names resolve meanwhile, the resent batch is logged and the proposal disappears, and `exo confirm` on an already logged batch answers `Already logged…` (exit 0). Treat `Already logged` and `Already done: this request was applied earlier` (a redelivered undo or fix, exit 0) as success: say it was already applied; never retry or report an error. Never retry a `pending` batch under a
+different invented name or metric to get past the question, and never invent a name to get past `unresolved`. For a long dictation you are unsure about, `exo log --dry-run` checks everything and writes nothing.
 
 Also:
 
@@ -88,6 +86,32 @@ Also:
 - Without `dedupe` (terminal sessions) every `exo log` call is a new entry. If a call timed out and you do not know whether it was stored, look first (`exo query "select recorded_at, text from captures order by recorded_at desc limit 3"`) before sending the batch again.
 - `exo query` has a 10 s time limit and an output limit. When it fails on one, narrow the query (a date filter, an aggregate) instead of retrying it unchanged.
 
+## Names: you resolve them, the user is not asked
+
+Exercises, books and aliases are resolved by you. Send what the user said; when it does not resolve exactly the tool answers `unresolved` and you decide.
+
+1. **Send the user's own noun phrase as the name**, in `attrs.exercise` (or `attrs.book`), never the whole sentence. From "pressed dumbbells for chest today, went fine, 16x56" send `pressed dumbbells for chest`. Do not translate it and do not shorten it.
+2. **On `unresolved`** (exit 0, nothing written, nothing parked) the answer lists every name with `reason` `close`, `ambiguous` or `unknown` and its candidates: name, description, facets, learned aliases. Choose from the candidates by their descriptions and facets and the user's words, then resend the same batch (same `text`, same `dedupe`) with a hint on the events that carry the name. A hint covers every event of the batch with the same name, so repeat it only where you want it.
+   - It means an existing one: `"same_as": "<candidate name>"`. The dictated words become an alias in the same write, so next time they resolve silently.
+   - It is new (no candidate is the same thing): `"create": true` with `"suggest": {"name": "<English canonical name>", "description": "<one line>", "facets": {...}}`. The entity is created and the dictated words become its alias.
+   - When torn between two candidates, pick the more likely one. A wrong guess costs one sentence of correction (below); a question costs the user's attention every time.
+   - A forgotten name described in words ("that seated cable row to the waist") is matched by its description and facets, not by spelling.
+   - The same applies to a metric name that is `unresolved` (`kind: "metric"`): `same_as` with the metric id, or `create` with `suggest` (a new metric still needs the user's yes, see the flow).
+3. **A new entity** gets: an English canonical name, lower case, singular, with the equipment in the name when it tells exercises apart (`barbell squat`, `dumbbell bench press`, not "Squats"); a one-line description; and facets from these value lists, only when the metric note lists the facet:
+   - `equipment`: `barbell`, `dumbbell`, `machine`, `cable`, `bodyweight`
+   - `muscle`: `chest`, `back`, `shoulders`, `arms`, `legs`, `core`
+   - `movement`: `push`, `pull`, `squat`, `hinge`, `curl`, `raise`
+
+   An unknown facet is an error (`unknown-facet`). Other errors of a hint: `unknown-same-as` (the target is not an existing name; the message lists the closest), `look-alike-name` (the name only looks like an existing one: use `same_as` if it is that one, or a visibly different canonical name), `name-taken` (`suggest.name` already exists: use `same_as`), `suggest-without-create`, `create-and-same-as`. Fix your own batch and resend; do not ask.
+4. **Say what was learned.** When the tool's summary has `Learned: ...` or `Created ...` lines, your reply states it in one line (relay those lines as printed): which words now mean which canonical name.
+5. **Corrections take one sentence and no further questions.** Run `exo query` for the event ids of that capture, then:
+   - "no, it was X" (the match was wrong): `exo fix <event-id> exercise="X"` for each event, where X resolves exactly (create or alias it first if it does not), then `exo alias rm gym.set "<the dictated words>" "<the wrong entity>"`. Reply with the result.
+   - "that new one is the same as Y" (a created entity is an old one): `exo entity merge gym.set "<new>" "Y"`.
+   - "no, that is a new exercise" (the sets went to an existing one by your `same_as`): `exo undo <capture-id> --text "<the message>"` (the capture id is in the `Undo:` line; this also withdraws the alias it taught, and it has no `--dedupe` because the original batch key stays reserved), then send the same batch again with `create` and `suggest` and the correction message's own key as `dedupe`.
+   - Names that are just wrong or ugly: `exo entity rename gym.set "<old>" "<new>"`; description or facets: `exo entity set gym.set "<name>" description="..." equipment=...`.
+   - To take back several events at once: `exo undo --event <id>...`.
+6. **Dumbbells.** For an exercise whose `equipment` facet is `dumbbell`, `kg` is the total of both dumbbells. "with 28" or "28 in each hand" is sent as `56`; "16x56" is already a total. The reply shows the stored total (16×56 kg). If the candidates list shows the exercise's facets, check them; for a new dumbbell exercise give it `equipment: dumbbell` and the same rule.
+
 ## Filling the batch
 
 ```json
@@ -95,81 +119,134 @@ Also:
  "events": [{"metric": "...", "value": 0, "unit": "...", "attrs": {}, "at": "..."}]}
 ```
 
-Unknown fields are rejected: send only the fields named here. Standard input must be UTF-8. `tz` is `Europe/Kyiv` unless the user says they are elsewhere (then that IANA zone).
+Unknown fields are rejected: send only the fields named here (event hints are `same_as`, `create` and `suggest`, see "Names"). Standard input must be UTF-8. `tz` is `Europe/Kyiv` unless the user says they are elsewhere (then that IANA zone).
 
 - `metric` or `name`, exactly one per event. `metric` for the structural ones: `gym.set`, `food.meal`, `habit.read`,
   `body.weight`. For anything the user names in their own words (boxing, basketball, sparring) send `name` exactly as said; the tool resolves aliases deterministically.
   `exo metrics` lists what exists. A name must contain a letter or a digit.
 - `value` and `unit`: send what the user said ("1.5" with unit `h`, "90" with `min`, "180 lb") and let the tool convert. Never convert yourself. Number words become digits ("an hour and a half" is `1.5` with `h`). Units: minutes `min|h|s|min|h`, mass `kg|g|lb|kg|g`, energy `kcal|kj|kcal`. A `gym.set` event has no `value`.
 - `attrs` per metric:
-  - `gym.set`: `exercise` (the user's words), `reps`, `kg` (omit for bodyweight). Optional only when said: `rpe`, `set_type`, `height_cm`, `distance_km`. Do not send `set_index`; the tool numbers sets.
-  - `habit.read`: `book` when a book is named.
-  - `food.meal`: one event per food item. `item`, and when said `meal` (lunch, snack), `quantity_g`, `protein_g`, `fat_g`, `carbs_g`. `value` is the kcal.
+  - `gym.set`: `exercise` (the user's noun phrase, see "Names"), `reps`, `kg` (omit for bodyweight; for a dumbbell exercise the total of both dumbbells). Optional only when said: `rpe`, `set_type`, `height_cm`, `distance_km`. Do not send `set_index`; the tool numbers sets.
+  - `habit.read`: `book` when a book is named (a name, resolved like an exercise).
+  - `food.meal`: no vocabulary. One event per food, `value` is the kcal, `description` is the free text of the food ("soup"), plus when said `meal` (lunch, snack), `quantity_g`, `protein_g`, `fat_g`, `carbs_g`. Nothing is ever asked or created for food: a food seen for the first time is just logged.
   - sport metrics: `attrs` may be `{}`; add `distance_km` if the user gives a distance.
 - Strength shorthand is REPS x KILOGRAMS (the x may be typed `x` or `×`). "16x56" is 16 reps at 56 kg.
   "dumbbell press 16x56, 8x68" is two events, in the order spoken. "3 10 at 60" or "3 sets of 10 at 60" is three identical events.
   "pull-ups 10, 8, 6" is three bodyweight events with no `kg`.
-- Exercises are entities of `gym.set`, never new metrics; `exo entities --metric gym.set` is the live list. Send the user's own spelling in
-  `attrs.exercise` (letter case never matters); do not silently translate. If you believe it equals a known name, add `"same_as": "<that name>"` to the event: the tool turns it
-  into one question, and after the yes and `exo confirm` the alias is learned for good. A close spelling needs no `same_as`: the tool finds it and asks.
-  An exercise matching nothing is new: send as said (optionally `"suggest": {"tags": ["chest", "push"]}`); a book or food item seen for the first time also asks once.
-- `create: true` only answers "no, it is new" to a did-you-mean question. Never send it on a first attempt, and never together with `same_as`. If the name only looks like an existing one (a Cyrillic letter for a Latin one, a hyphen for a space, trailing punctuation), the tool refuses and names the entry: resend with `same_as`, or ask the user if it truly is something else.
+- Exercises are entities of `gym.set`, never new metrics; `exo entities --metric gym.set` is the live list with descriptions and facets. Names are resolved as in "Names": send the user's noun phrase, then act on `unresolved`. Letter case never matters.
 - `at`, between 2000-01-01 and two days after now. Omit it when the user gave no time and none is implied ("did 60 min boxing"): it then means now; never invent a time.
   - A day word with no clock time ("yesterday", "on Saturday", "this morning"): date only, `"2026-11-21"` (the tool takes noon local).
   - A clock time ("yesterday at 20:00"): local `"2026-11-22T20:00"` in `tz`.
   - Work the date out from today's date in `tz` (run `date` if unsure). "On Saturday" or "on Saturday" is the most recent Saturday before today; "yesterday" is today minus 1.
-- New activity with no match: send `name` as said and `suggest` with the declaration:
+- New activity with no match (a new metric, the only thing that needs the user): send `name` as said and `suggest` with the declaration:
   `{"metric": "sport.sparring", "title": "Sparring", "value_type": "duration", "unit": "min", "agg": "sum"}`.
   Metric ids are English, lower case, `group.name`. `value_type`: duration, mass, energy, count, set, boolean, number; `agg`: sum, count, max, avg, last.
-  A typo of an existing metric id is asked about, never created; the way to a new one is `name` + `create` + `suggest`.
+  A typo of an existing metric id comes back `unresolved` with the metric as a candidate: resend with `same_as`; never create a metric for a typo.
 
 ## Examples
 
 Today in all examples is Monday 2026-11-23 (ISO week 2026-W48). Ids in output are shown as `<id>`; the last line is `Synced.` when the push worked.
 
-### 1. Gym session, learned names (Telegram, Ukrainian)
+### 1. A Ukrainian name that does not resolve yet (Telegram, Ukrainian)
 
-User (chat 42, message 1001): "dumbbell press 16x56, 8x68; pull vertical 10x65; pull-up 10, 8; leg press 3 12 at 120".
-The first two are the user's words for known exercises, so they carry `same_as`:
+User (chat 42, message 1001): "pressed dumbbells for chest 16x56, 8x68; pull-up 10, 8". Send the noun phrase as said, without any hint:
 
 ```sh
 exo log <<'EOF'
-{"text": "dumbbell press 16x56, 8x68; pull vertical 10x65; pull-up 10, 8; leg press 3 12 at 120",
+{"text": "pressed dumbbells for chest 16x56, 8x68; pull-up 10, 8",
  "dedupe": "tg:42:1001", "tz": "Europe/Kyiv",
  "events": [
-  {"metric": "gym.set", "same_as": "dumbbell bench press", "attrs": {"exercise": "dumbbell press", "reps": 16, "kg": 56}},
-  {"metric": "gym.set", "same_as": "dumbbell bench press", "attrs": {"exercise": "dumbbell press", "reps": 8, "kg": 68}},
-  {"metric": "gym.set", "same_as": "vertical pull", "attrs": {"exercise": "pull vertical", "reps": 10, "kg": 65}},
-  {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}}, {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 8}},
-  {"metric": "gym.set", "attrs": {"exercise": "leg press", "reps": 12, "kg": 120}}, {"metric": "gym.set", "attrs": {"exercise": "leg press", "reps": 12, "kg": 120}},
-  {"metric": "gym.set", "attrs": {"exercise": "leg press", "reps": 12, "kg": 120}}
+  {"metric": "gym.set", "attrs": {"exercise": "pressed dumbbells for chest", "reps": 16, "kg": 56}},
+  {"metric": "gym.set", "attrs": {"exercise": "pressed dumbbells for chest", "reps": 8, "kg": 68}},
+  {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}}, {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 8}}
  ]}
 EOF
 ```
 
-The tool answers `pending` with two questions (`"dumbbell press" → same as "dumbbell bench press"? (gym.set exercise)` and the same for the pull).
-Ask once: "«dumbbell press» is dumbbell bench press, and «pull vertical» is vertical pull? Remember it and log?" On "yes":
+```text
+Nothing logged: 1 name does not resolve. Decide what each means from the candidates and send the same batch again with a hint on its events; do not ask the user.
+1. exercise "pressed dumbbells for chest" (gym.set, events 1, 2): no exact or close match. Candidates:
+   - "dumbbell bench press": Bench press lying on a flat bench with two dumbbells (equipment=dumbbell, muscle=chest, movement=push); also "dumbbell press"
+   - "chest press machine": Seated chest press on a machine with a weight stack (equipment=machine, muscle=chest, movement=push)
+   - "lat pulldown": Seated pull of a bar down to the chest on a cable machine (equipment=cable, muscle=back, movement=pull)
+   - "pull-up": Hanging pull of the body up to a bar (equipment=bodyweight, muscle=back, movement=pull)
+   - "seated cable row": Seated pull of a cable handle to the waist (equipment=cable, muscle=back, movement=pull)
+Hint for an existing one: "same_as": "<candidate name or metric id>". For a new entity: "create": true, "suggest": {"name": "<English canonical name>", "description": "...", "facets": {...}}. For a new metric: "create": true (it is proposed for confirmation).
+```
+
+Nothing is written and the user is not asked. `dumbbell bench press` is a bench press with two dumbbells, which is what "pressed dumbbells for chest" says, so resend the same batch with `same_as` on the events with that name (`pull-up` resolved exactly and needs nothing):
 
 ```sh
-exo confirm <proposal-id>
+exo log <<'EOF'
+{"text": "pressed dumbbells for chest 16x56, 8x68; pull-up 10, 8",
+ "dedupe": "tg:42:1001", "tz": "Europe/Kyiv",
+ "events": [
+  {"metric": "gym.set", "same_as": "dumbbell bench press", "attrs": {"exercise": "pressed dumbbells for chest", "reps": 16, "kg": 56}},
+  {"metric": "gym.set", "same_as": "dumbbell bench press", "attrs": {"exercise": "pressed dumbbells for chest", "reps": 8, "kg": 68}},
+  {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 10}}, {"metric": "gym.set", "attrs": {"exercise": "pull-up", "reps": 8}}
+ ]}
+EOF
 ```
 
 ```text
-Logged 8 events · capture <id>
+Logged 4 events · capture <id>
 gym.set · 2026-11-23
   dumbbell bench press: 16×56 kg, 8×68 kg
-  vertical pull: 10×65 kg
   pull-up: 10×BW, 8×BW
-  leg press: 12×120 kg, 12×120 kg, 12×120 kg
-Learned: "dumbbell press" = "dumbbell bench press" (gym.set exercise)
-Learned: "pull vertical" = "vertical pull" (gym.set exercise)
+Learned: "pressed dumbbells for chest" = "dumbbell bench press" (gym.set exercise)
 Undo: exo undo <id>
 Synced.
 ```
 
-Reply with that as printed. From now on these words resolve silently and the same batch is `logged` at once.
+Reply with that as printed, the `Learned:` line included. From now on these words resolve silently and the same batch is `logged` at once.
 
-### 2. Single events and when they happened (English and Ukrainian)
+### 2. A new exercise (Telegram, Ukrainian)
+
+User (chat 42, message 1002): "barbell squats 10x60". The first send answers `unresolved` as in example 1, and no candidate is a barbell squat, so it is new. Resend with `create` and an English canonical name, a description and facets:
+
+```sh
+exo log <<'EOF'
+{"text": "barbell squats 10x60", "dedupe": "tg:42:1002", "tz": "Europe/Kyiv",
+ "events": [{"metric": "gym.set", "create": true,
+  "suggest": {"name": "barbell squat", "description": "Squat with a barbell on the shoulders",
+   "facets": {"equipment": "barbell", "muscle": "legs", "movement": "squat"}},
+  "attrs": {"exercise": "barbell squats", "reps": 10, "kg": 60}}]}
+EOF
+```
+
+```text
+Logged 1 event · capture <id>
+gym.set · 2026-11-23
+  barbell squat: 10×60 kg
+Created exercise "barbell squat" under gym.set (equipment=barbell, muscle=legs, movement=squat); "barbell squats" now means it
+Undo: exo undo <id>
+Synced.
+```
+
+Reply with that as printed. "barbell squats" now means `barbell squat`.
+
+### 3. Weight said per dumbbell (Telegram, Ukrainian)
+
+User (chat 42, message 1003): "dumbbell press with 28s, 16 reps". `dumbbell bench press` has equipment `dumbbell`, so `kg` is the total of both dumbbells: 28 per hand is sent as `56`. The words "dumbbell press" are already an alias, so the name resolves at once:
+
+```sh
+exo log <<'EOF'
+{"text": "dumbbell press with 28s, 16 reps", "dedupe": "tg:42:1003", "tz": "Europe/Kyiv",
+ "events": [{"metric": "gym.set", "attrs": {"exercise": "dumbbell press", "reps": 16, "kg": 56}}]}
+EOF
+```
+
+```text
+Logged 1 event · capture <id>
+gym.set · 2026-11-23
+  dumbbell bench press: 16×56 kg
+Undo: exo undo <id>
+Synced.
+```
+
+The reply shows the stored total, 16×56 kg. "dumbbell press 16x56" is stored the same way, since 56 is already the total.
+
+### 4. Single events and when they happened (English and Ukrainian)
 
 "boxed for an hour and a half" (terminal): send `1.5` with `h`; the tool stores 90 min. No time was given, so no `at`. The summary shows `sport.boxing · 2026-11-23`, `90 min`.
 
@@ -198,24 +275,44 @@ exo log <<'EOF'
 EOF
 ```
 
-### 3. Reading and a meal in one message (Telegram, Ukrainian)
+### 5. Reading and a meal in one message (Telegram, Ukrainian)
 
-User (chat 42, message 1002): "read Thinking in Systems 30 minutes, for lunch soup 350 kcal and bread 80 kcal, protein 4 g".
-Macros go on the item they belong to ("protein 4 g" follows the bread); if unclear which, ask.
+User (chat 42, message 1009): "read Thinking in Systems 30 minutes, for lunch soup 350 kcal and bread 80 kcal, protein 4 g".
+Food has no vocabulary: one event per food, the kcal in `value`, the food in `description`. Macros go on the food they belong to ("protein 4 g" follows the bread); if unclear which, ask. Nothing is asked or created for the food. The book resolves like an exercise.
 
 ```sh
 exo log <<'EOF'
 {"text": "read Thinking in Systems 30 minutes, for lunch soup 350 kcal and bread 80 kcal, protein 4 g",
- "dedupe": "tg:42:1002", "tz": "Europe/Kyiv",
+ "dedupe": "tg:42:1009", "tz": "Europe/Kyiv",
  "events": [
   {"metric": "habit.read", "value": 30, "unit": "min", "attrs": {"book": "Thinking in Systems"}},
-  {"metric": "food.meal", "value": 350, "unit": "kcal", "attrs": {"item": "soup", "meal": "lunch"}},
-  {"metric": "food.meal", "value": 80, "unit": "kcal", "attrs": {"item": "bread", "meal": "lunch", "protein_g": 4}}
+  {"metric": "food.meal", "value": 350, "unit": "kcal", "attrs": {"description": "soup", "meal": "lunch"}},
+  {"metric": "food.meal", "value": 80, "unit": "kcal", "attrs": {"description": "bread", "meal": "lunch", "protein_g": 4}}
  ]}
 EOF
 ```
 
-### 4. Unknown activity and the confirm round-trip (Telegram, Ukrainian)
+### 6. A meal never seen before: a dry run (terminal, Ukrainian)
+
+`exo log --dry-run` checks a batch and writes nothing. A dish the log has never had is not a question: it comes back as a batch that would be logged.
+
+```sh
+exo log --dry-run <<'EOF'
+{"text": "for dinner rice with chicken 520 kcal, 40 g protein", "tz": "Europe/Kyiv",
+ "events": [{"metric": "food.meal", "value": 520, "unit": "kcal", "attrs": {"description": "rice with chicken", "meal": "dinner", "protein_g": 40}}]}
+EOF
+```
+
+```text
+Dry run: nothing was stored.
+Would log 1 event
+food.meal · 2026-11-23
+  520 kcal
+```
+
+Send the same batch without `--dry-run` to log it.
+
+### 7. Unknown activity and the confirm round-trip (Telegram, Ukrainian)
 
 User (chat 42, message 1005): "sparred 40 min"
 
@@ -245,40 +342,49 @@ Synced.
 
 Relay it. If the user says "no", run nothing.
 
-### 5. A look-alike that is new: the "no" answer (terminal, English)
+### 8. "No, it was something else" (Telegram, Ukrainian)
 
-`biceps curl` exists. User: "triceps curl 12x15". Send it as said, with no `same_as`:
+The reply to "pressed dumbbells 12x45" said `Learned: "pressed dumbbells" = "dumbbell bench press"` and the user answers (chat 42, message 1010): "no, that was the machine press". One sentence, no questions: find the event id, move the set, withdraw the wrong alias.
 
 ```sh
-exo log <<'EOF'
-{"text": "triceps curl 12x15", "tz": "Europe/Kyiv",
- "events": [{"metric": "gym.set", "attrs": {"exercise": "triceps curl", "reps": 12, "kg": 15}}]}
-EOF
+exo query "select id, attrs->>'\$.exercise' as exercise from events where metric = 'gym.set' order by ts desc limit 3"
+```
+
+```sh
+exo fix <event-id> exercise="chest press machine" --text "no, that was the machine press" --dedupe tg:42:1010
 ```
 
 ```text
-Nothing logged yet. Confirmation needed (proposal <id>, valid 24 h):
-1. "triceps curl" → did you mean "biceps curl"? (gym.set exercise)
-Ask the user once. If they agree: exo confirm <id>
-Otherwise resend the batch with corrections.
+Fixed event <id> · gym.set
+  exercise: dumbbell bench press → chest press machine
+Synced.
 ```
-
-Ask: "Did you mean biceps curl?" User: "no, it is a new exercise". Resend the same batch with `"create": true`:
 
 ```sh
-exo log <<'EOF'
-{"text": "triceps curl 12x15", "tz": "Europe/Kyiv",
- "events": [{"metric": "gym.set", "create": true, "attrs": {"exercise": "triceps curl", "reps": 12, "kg": 15}}]}
-EOF
+exo alias rm gym.set "pressed dumbbells" "dumbbell bench press"
 ```
 
-The tool now answers `pending` with `1. Create exercise "triceps curl" under gym.set`. Ask: "Create the exercise triceps curl and log 12x15?" On "yes":
+```text
+Forgot: "pressed dumbbells" = "dumbbell bench press" (gym.set exercise)
+Synced.
+```
+
+Repeat `exo fix` for every event of that capture, then tell the user in one line what was moved. The next "pressed dumbbells" is `unresolved` again and you decide again.
+
+### 9. "That new one is the same as ..." (terminal, Ukrainian)
+
+The agent created `cable row` for "pull horizontal" and the user answers: "it is the same seated row to the waist". Merge the new entity into the old one; its events and aliases follow.
 
 ```sh
-exo confirm <proposal-id>
+exo entity merge gym.set "cable row" "seated cable row" --text "it is the same seated row to the waist"
 ```
 
-### 6. Undo (Telegram, Ukrainian)
+```text
+Merged "cable row" into "seated cable row" (gym.set exercise): 1 event moved; 1 event now show under "seated cable row".
+Synced.
+```
+
+### 10. Undo (Telegram, Ukrainian)
 
 User (chat 42, message 1007): "undo the last one". Pass their words and the message key, so the undo is recorded and a redelivery cannot undo a second entry:
 
@@ -295,7 +401,7 @@ Synced.
 
 Relay what it removed. A redelivery prints `Already done: this request was applied earlier (capture <id>).` (exit 0): success, say it was already undone. To undo an older entry use the capture id from its `Undo:` line instead of `last`; in the terminal omit `--dedupe`.
 
-### 7. Correct one value (Telegram, Ukrainian)
+### 11. Correct one value (Telegram, Ukrainian)
 
 User (chat 42, message 1008): "weight was 81.9, not 82.4". First find the event id (pick the row with 82.4; ask if several could match), then fix it:
 
@@ -315,7 +421,7 @@ Synced.
 
 For a set, change an attribute: `kg=90`, `reps=8`; `at=2026-11-22` moves the day. `--dedupe` needs `--text`.
 
-### 8. Weekly question (Telegram, Ukrainian)
+### 12. Weekly question (Telegram, Ukrainian)
 
 User: "how much boxing this week?"
 

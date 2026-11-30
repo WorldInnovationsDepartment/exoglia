@@ -10,10 +10,10 @@ function rows(db: Database, sql: string): unknown[][] {
 test("the five views exist with exactly the documented columns in order", async () => {
   const db = await dbWith({});
   const documented: Record<string, string[]> = {
-    events: "id ts recorded_at tz date day week month metric value attrs src session capture dedupe_key".split(" "),
+    events: "id ts recorded_at tz date day week month metric entity value attrs src session capture dedupe_key".split(" "),
     captures: "id recorded_at src text dedupe_key".split(" "),
     metrics: "metric title value_type unit agg entity aliases tags goal_week goal_month path".split(" "),
-    entities: "metric kind name tags aliases src recorded_at".split(" "),
+    entities: "metric kind name description facets tags aliases src recorded_at".split(" "),
     goals: "metric period target agg unit".split(" "),
   };
   for (const [view, cols] of Object.entries(documented)) {

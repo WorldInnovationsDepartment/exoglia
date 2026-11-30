@@ -159,6 +159,32 @@ export function meetsCloseThreshold(r: Ratio): boolean {
   return 5 * r.num >= 4 * r.den;
 }
 
+/** Two words count as the same word for `tokenSimilarity` from this ratio on (`bech` ~ `bench`). */
+export const TOKEN_MATCH = 0.75;
+
+/**
+ * Word-level similarity of two FOLDED strings, for RANKING candidates only (never for resolving):
+ * each word of `a` scores its best `1 − levenshtein/maxLength` against the words of `b` when that
+ * is at least TOKEN_MATCH (else 0); the sum is divided by the larger word count. "bech press" and
+ * "barbell bench press" score (0.8 + 1) / 3 = 0.6; strings with no word in common score 0.
+ */
+export function tokenSimilarity(a: string, b: string): number {
+  const ta = [...tokens(a)];
+  const tb = [...tokens(b)];
+  if (ta.length === 0 || tb.length === 0) return 0;
+  let sum = 0;
+  for (const t of ta) {
+    let best = 0;
+    for (const u of tb) {
+      const len = Math.max(Array.from(t).length, Array.from(u).length);
+      const r = len === 0 ? 1 : 1 - levenshtein(t, u) / len;
+      if (r > best) best = r;
+    }
+    if (best >= TOKEN_MATCH) sum += best;
+  }
+  return sum / Math.max(ta.length, tb.length);
+}
+
 /** Similarity of two strings (folded first), as a number in 0..1. */
 export function similarity(a: string, b: string): number {
   const r = similarityRatio(fold(a), fold(b));

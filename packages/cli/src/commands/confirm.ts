@@ -1,18 +1,20 @@
 // `exo confirm <proposal-id> [--no-sync]`: applies a batch parked by `exo log`.
 //
-// The only command that creates metrics and entities. Inside one locked section it reads the
-// pending file, reloads the vault, turns the stored decisions into registry records and notes
-// (in memory), rebuilds the registry with them and re-plans the stored batch. The re-plan must be
-// fully resolved; then the notes, the registry records and the capture + events are written by
-// ONE applyWrite (one commit).
+// The only command that creates metrics (entities and aliases are taught by the hints of exo log
+// itself). Inside one locked section it reads the pending file, reloads the vault, turns the
+// stored metric proposals into notes and `created` records (in memory), rebuilds the registry
+// with the notes and re-plans the stored batch: entity names under a new metric become entities
+// of it, and the batch's hints are applied as exo log applies them. The re-plan must be fully
+// resolved; then the notes, the registry records and the capture + events are written by ONE
+// applyWrite (one commit).
 //
 // Resumable and idempotent, keyed by the proposal: the capture id is fixed in the pending file
 // (minted by `exo log`), and each attempt first looks at what an earlier, interrupted attempt
 // left on disk and does only what is missing. A capture with that id in the log means the
 // events went in: nothing is appended, the leftovers are committed. A note at the metric's path
 // that parses to the proposed definition counts as written (a different one makes the proposal
-// stale). A `created` record with this proposal id, an identical entity declaration or an alias
-// this capture already learned are not appended again. Everything left uncommitted goes into
+// stale). A `created` record with this proposal id is not appended again; an entity or alias an
+// earlier attempt wrote already resolves, so the re-plan does not teach it again. Everything left uncommitted goes into
 // this attempt's single commit. Before its first write the proposal is marked in progress
 // (`applying` in the pending file, written durably); only then may an `exo log` of the same
 // request complete it, by running this same routine (applyProposal). Once everything is on disk
@@ -25,9 +27,8 @@
 // clone), confirm commits whatever is still uncommitted, closes the proposal and reports the
 // batch as already logged (exit 0), as a redelivered exo log does.
 //
-// Records whose effect depends on sorting after existing ones get ids minted after them, so a
-// clone whose clock is behind still decides: an `alias` after every `alias` and `alias-removed`
-// of the same name and target, an `entity` after every declaration of the same entity.
+// Records whose effect depends on sorting after existing ones get ids minted after them (see
+// learnedRecords in batch.ts), so a clone whose clock is behind still decides.
 
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -54,7 +55,7 @@ import {
   type RegistryRecord,
   type Result,
 } from "@exoglia/core";
-import { countsPerMetric, planBatch, type Decision } from "../batch.ts";
+import { countsPerMetric, planBatch, type Decision, type Forgotten, type Learned } from "../batch.ts";
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { absPath, registryFilePath } from "../files.ts";
@@ -62,9 +63,9 @@ import { withLock } from "../lock.ts";
 import { isDone, markDone, readProposal, removePending, writePending, type PendingBatch } from "../pending.ts";
 import { loadVault } from "../store.ts";
 import { renderSyncLine, type SyncResult } from "../sync.ts";
-import { renderApplied, renderDuplicate, renderLoggedSummary } from "../summary.ts";
-import { applyWrite, assertWritableRepo, idAfter, idsAfter, newIds, warnIfNotCommitted } from "../write.ts";
-import { eventJson, metricLookup, syncJson } from "./log.ts";
+import { renderApplied, renderDuplicate, renderLearned, renderLoggedSummary } from "../summary.ts";
+import { applyWrite, assertWritableRepo, newIds, warnIfNotCommitted } from "../write.ts";
+import { eventJson, learnedJson, metricLookup, syncJson } from "./log.ts";
 
 const USAGE = "Usage: exo confirm <proposal-id> [--no-sync]";
 
@@ -97,6 +98,8 @@ export type ConfirmOut =
       kind: "logged";
       sync: SyncResult;
       applied: Decision[];
+      learned: Learned[];
+      forgotten: Forgotten[];
       capture: string;
       events: EventRecord[];
       skipped: number;
@@ -135,15 +138,42 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
   );
   const ofCapture = vault.registryRecords.filter((l) => l.record.kind !== "created" && l.record.capture === captureId);
   const commitPaths = new Set<string>([...createdHere, ...ofCapture].map((l) => l.file));
-  const createdFor = (what: "metric" | "entity", metric: string, kind?: string, name?: string) =>
+  const createdFor = (metric: string) =>
     createdHere.some((l) => {
       const r = l.record as CreatedRecord;
-      return r.what === what && r.metric === metric && (what === "metric" || (r.entity_kind === kind && r.name === name));
+      return r.what === "metric" && r.metric === metric;
     });
-  const aliasLearnedHere = (d: Extract<Decision, { kind: "alias" }>) =>
-    ofCapture.some((l) => {
+  // Only a new metric is confirmed. A file parked by an older version may also hold questions
+  // about entities and aliases; the re-plan below returns those names as unresolved, which makes
+  // the proposal stale (the batch is sent again and resolved with hints).
+  const metricDecisions = p.decisions.filter((d) => d.kind === "create_metric");
+  /** What this capture's registry records taught (for the summary of a resumed attempt). */
+  const learnedOf = (): Learned[] =>
+    ofCapture.flatMap((l): Learned[] => {
       const r = l.record;
-      return r.kind === "alias" && r.alias === d.alias && r.metric === d.metric && r.entity_kind === d.entity_kind && r.name === d.name;
+      if (r.kind === "alias")
+        return [{ kind: "alias", events: [], alias: r.alias, metric: r.metric, ...(r.entity_kind !== undefined && r.name !== undefined ? { entity_kind: r.entity_kind, name: r.name } : {}) }];
+      if (r.kind === "entity")
+        return [
+          {
+            kind: "entity",
+            events: [],
+            metric: r.metric,
+            entity_kind: r.entity_kind,
+            name: r.name,
+            from: r.name,
+            aliases: [...r.aliases],
+            tags: [...r.tags],
+            ...(r.description === undefined ? {} : { description: r.description }),
+            ...(r.facets === undefined ? {} : { facets: r.facets }),
+          },
+        ];
+      return [];
+    });
+  const forgottenOf = (): Forgotten[] =>
+    ofCapture.flatMap((l): Forgotten[] => {
+      const r = l.record;
+      return r.kind === "alias-removed" ? [{ alias: r.alias, metric: r.metric, ...(r.entity_kind !== undefined && r.name !== undefined ? { entity_kind: r.entity_kind, name: r.name } : {}) }] : [];
     });
 
   const captureLoc = vault.eventRecords.find((l) => l.record.kind === "capture" && l.record.id === captureId);
@@ -157,13 +187,9 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
       }
     }
     const applied: Decision[] = [];
-    for (const d of p.decisions) {
-      if (d.kind === "create_metric") {
-        if (existsSync(absPath(ctx, metricNotePath(d.metric)))) commitPaths.add(metricNotePath(d.metric));
-        if (createdFor("metric", d.metric)) applied.push(d);
-      } else if (d.kind === "create_entity") {
-        if (createdFor("entity", d.metric, d.entity_kind, d.name)) applied.push(d);
-      } else if (aliasLearnedHere(d)) applied.push(d);
+    for (const d of metricDecisions) {
+      if (existsSync(absPath(ctx, metricNotePath(d.metric)))) commitPaths.add(metricNotePath(d.metric));
+      if (createdFor(d.metric)) applied.push(d);
     }
     const res = await applyWrite(ctx, {
       writer,
@@ -175,16 +201,14 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
       noSync: noSync,
     });
     if (res.sync.committed || res.sync.reason === "nothing-to-commit") markDone(ctx.gitDir, p, captureId, events.length, now);
-    return { kind: "logged", sync: res.sync, applied, capture: captureId, events, skipped: 0, metricOf: (m) => vault.registry.metric(m) };
+    return { kind: "logged", sync: res.sync, applied, learned: learnedOf(), forgotten: forgottenOf(), capture: captureId, events, skipped: 0, metricOf: (m) => vault.registry.metric(m) };
   }
 
   // 1. New metric notes (and their creation records).
   const notes: { path: string; text: string }[] = [];
-  const notesOnDisk: MetricDef[] = []; // accepted as written by an earlier attempt
   const records: RegistryRecord[] = [];
   const applied: Decision[] = [];
-  for (const d of p.decisions) {
-    if (d.kind !== "create_metric") continue;
+  for (const d of metricDecisions) {
     const path = metricNotePath(d.metric);
     const abs = absPath(ctx, path);
     if (existsSync(abs)) {
@@ -194,7 +218,6 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
         stale.push(`${path} already exists`);
         continue;
       }
-      notesOnDisk.push(parsed.def);
       commitPaths.add(path);
     } else {
       const again = proposeMetric(vault.registry, d.input);
@@ -208,131 +231,29 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
       }
       notes.push({ path, text: renderNewMetricNote(d.def, localDate(recordedAt, p.tz)) });
     }
-    if (!createdFor("metric", d.metric)) {
+    if (!createdFor(d.metric)) {
       records.push(
         must(validateCreated({ kind: "created", id: newId(), recorded_at: recordedAt, src: writer, what: "metric", metric: d.metric, proposal, capture: captureId }), "created record"),
       );
     }
     applied.push(d);
   }
-  const withNotes = notes.length === 0 ? vault.registry : buildRegistry({ notes: [...vault.files.notes, ...notes], records: vault.registryRecords });
 
-  // 2. New entities and learned aliases (and learned aliases that the answers replace). Their
-  // ids sort after every existing record they must win against (clock skew between clones).
-  const forget: LearnedAlias[] = [];
-  for (const d of p.decisions) {
-    if (d.kind === "create_entity") {
-      const existing = withNotes.entity(d.metric, d.entity_kind, d.name);
-      const identical =
-        existing !== undefined &&
-        existing.name === d.name &&
-        JSON.stringify(existing.tags) === JSON.stringify(d.tags) &&
-        JSON.stringify(existing.aliases) === JSON.stringify(d.aliases);
-      if (!identical) {
-        const again = proposeEntity(withNotes, { metric: d.metric, entity_kind: d.entity_kind, name: d.from, suggest: { tags: d.tags, aliases: d.aliases } });
-        if (!again.ok || again.value.name !== d.name) {
-          stale.push(
-            `${d.entity_kind} "${d.name}" under ${d.metric} can no longer be created${again.ok ? "" : `: ${again.problems.map((x) => x.message).join("; ")}`}`,
-          );
-          continue;
-        }
-        records.push(
-          must(
-            validateEntity({ kind: "entity", id: idAfter(newId, now, entityRecordIds(vault.registryRecords, d)), recorded_at: recordedAt, src: writer, metric: d.metric, entity_kind: d.entity_kind, name: d.name, tags: d.tags, aliases: d.aliases, capture: captureId }),
-            "entity record",
-          ),
-        );
-      }
-      if (!createdFor("entity", d.metric, d.entity_kind, d.name)) {
-        records.push(
-          must(
-            validateCreated({ kind: "created", id: newId(), recorded_at: recordedAt, src: writer, what: "entity", metric: d.metric, entity_kind: d.entity_kind, name: d.name, proposal, capture: captureId }),
-            "created record",
-          ),
-        );
-      }
-      applied.push(d);
-    } else if (d.kind === "alias") {
-      if (aliasLearnedHere(d)) {
-        applied.push(d); // learned by an earlier attempt of this proposal
-        continue;
-      }
-      if (d.entity_kind !== undefined && d.name !== undefined) {
-        if (!withNotes.entity(d.metric, d.entity_kind, d.name)) {
-          stale.push(`${d.entity_kind} "${d.name}" of ${d.metric} no longer exists`);
-          continue;
-        }
-        const r = withNotes.resolveEntity(d.metric, d.alias, d.entity_kind);
-        if (r.kind === "exact") {
-          if (fold(r.target.name) !== fold(d.name)) stale.push(`"${d.alias}" now names "${r.target.name}", not "${d.name}"`);
-          continue; // already known: nothing to learn
-        }
-      } else {
-        if (!withNotes.metric(d.metric)) {
-          stale.push(`metric ${d.metric} no longer exists`);
-          continue;
-        }
-        const r = withNotes.resolveMetric(d.alias);
-        if (r.kind === "exact") {
-          if (r.target.metric !== d.metric) stale.push(`"${d.alias}" now names ${r.target.metric}, not ${d.metric}`);
-          continue;
-        }
-      }
-      // The name matched several targets exactly and still asks, so more than one of them may
-      // have a learned alias for it (two clones each learned a different answer before they
-      // synced). Forget every learned alias of this name that points elsewhere, so exactly one
-      // remains and decides from now on, on every clone.
-      const sameName = (l: LearnedAlias) => fold(l.alias) === fold(d.alias);
-      const isTarget = (l: LearnedAlias) =>
-        d.entity_kind !== undefined && d.name !== undefined
-          ? l.metric === d.metric && l.entity_kind === d.entity_kind && l.name !== undefined && fold(l.name) === fold(d.name)
-          : l.metric === d.metric && l.entity_kind === undefined;
-      const sameScope = (l: LearnedAlias) =>
-        d.entity_kind !== undefined ? l.metric === d.metric && l.entity_kind === d.entity_kind : l.entity_kind === undefined;
-      if (d.candidates !== undefined) {
-        for (const l of withNotes.learnedAliases) if (sameName(l) && sameScope(l) && !isTarget(l)) forget.push(l);
-      }
-      // Already learned for this target (by another clone): nothing new to learn.
-      if (d.candidates !== undefined && withNotes.learnedAliases.some((l) => sameName(l) && isTarget(l))) {
-        applied.push(d);
-        continue;
-      }
-      const rec: Record<string, unknown> = { kind: "alias", id: idAfter(newId, now, aliasRecordIds(vault.registryRecords, d)), recorded_at: recordedAt, src: writer, alias: d.alias, metric: d.metric };
-      if (d.entity_kind !== undefined && d.name !== undefined) {
-        rec.entity_kind = d.entity_kind;
-        rec.name = d.name;
-      }
-      rec.capture = captureId;
-      records.push(must(validateAlias(rec), "alias record"));
-      applied.push(d);
-    }
-  }
-  // An `alias-removed` only takes effect when its id is greater than the alias record's.
-  const forgetId = idsAfter(now, forget.map((l) => l.id));
-  for (const l of forget) {
-    const rec: Record<string, unknown> = { kind: "alias-removed", id: forgetId(), recorded_at: recordedAt, src: writer, alias: l.alias, metric: l.metric };
-    if (l.entity_kind !== undefined && l.name !== undefined) {
-      rec.entity_kind = l.entity_kind;
-      rec.name = l.name;
-    }
-    rec.capture = captureId;
-    records.push(must(validateAliasRemoved(rec), "alias-removed record"));
-  }
-
-  // 3. Rebuild the registry with everything and re-plan the stored batch against it.
-  const located: Located<RegistryRecord>[] = records.map((record, i) => ({ record, file: regFile, line: 1_000_000 + i }));
-  const allRecords = [...vault.registryRecords, ...located];
+  // 2. Re-plan the stored batch against the registry with the new notes. Entities named under
+  // a new metric are created with it; the batch's hints are applied as in exo log.
   const allNotes = [...vault.files.notes, ...notes];
-  const registry = buildRegistry({ notes: allNotes, records: allRecords });
+  const registry = notes.length === 0 ? vault.registry : buildRegistry({ notes: allNotes, records: vault.registryRecords });
   const plan = planBatch({
     batch: p.batch,
-    vault: { log: vault.log, registry, registryRecords: allRecords, files: { notes: allNotes } },
+    vault: { log: vault.log, registry, registryRecords: vault.registryRecords, files: { notes: allNotes } },
     writer,
     defaultTz: p.tz,
     now,
     eventNow: new Date(p.event_now),
     newId,
     captureId,
+    newMetrics: new Set(metricDecisions.map((d) => d.metric)),
+    proposal,
   });
 
   if (plan.outcome === "duplicate") {
@@ -359,6 +280,7 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
   }
   if (plan.outcome === "error") stale.push(...plan.errors.map((e) => e.message));
   if (plan.outcome === "pending") stale.push(...plan.decisions.map((d) => `still unresolved: ${d.kind} for events ${d.events.join(", ")}`));
+  if (plan.outcome === "unresolved") stale.push(...plan.unresolved.map((u) => `${u.kind} name ${JSON.stringify(u.name)} (events ${u.events.join(", ")}) does not resolve`));
   if (stale.length > 0 || plan.outcome !== "logged" || plan.capture === null)
     throw new UsageError(
       `proposal ${proposal} can no longer be applied because the registry changed since it was made:\n- ${stale.join("\n- ")}\nNothing written. Resend the batch with exo log.`,
@@ -374,7 +296,7 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
   const res = await applyWrite(ctx, {
     writer,
     notes,
-    registryRecords: records,
+    registryRecords: [...records, ...plan.registryRecords],
     logRecords: [plan.capture, ...plan.records],
     commitPaths: [...commitPaths],
     message: `metrics: confirm ${proposal}, log ${countsPerMetric(plan.records)} (capture ${plan.capture.id})`,
@@ -383,7 +305,18 @@ export async function applyProposal(ctx: Context, p: PendingBatch, writer: strin
   // Removed only once everything is on disk AND committed; after a rejected commit the next
   // confirm finds the capture and commits what is there.
   if (res.sync.committed || res.sync.reason === "nothing-to-commit") markDone(ctx.gitDir, p, plan.capture.id, plan.records.length, now);
-  return { kind: "logged", sync: res.sync, applied, capture: plan.capture.id, events: plan.records, skipped: plan.skipped.length, metricOf: metricLookup(plan) };
+  return {
+    kind: "logged",
+    sync: res.sync,
+    applied,
+    // An interrupted attempt that already appended the registry records taught them: report those.
+    learned: ofCapture.length > 0 ? learnedOf() : plan.learned,
+    forgotten: ofCapture.length > 0 ? forgottenOf() : plan.forgotten,
+    capture: plan.capture.id,
+    events: plan.records,
+    skipped: plan.skipped.length,
+    metricOf: metricLookup(plan),
+  };
 }
 
 /** Prints the result of applyProposal the way `exo confirm` does. */
@@ -403,7 +336,7 @@ export function printConfirmOut(ctx: Context, out: ConfirmOut, proposal: string)
     events: out.events,
     metricOf: out.metricOf,
     skipped: out.skipped,
-    extra: out.applied.map(renderApplied),
+    extra: [...out.applied.map(renderApplied), ...renderLearned(out.learned, out.forgotten)],
     syncLine: renderSyncLine(out.sync),
   });
   if (ctx.json)
@@ -414,6 +347,7 @@ export function printConfirmOut(ctx: Context, out: ConfirmOut, proposal: string)
       events: out.events.map((e) => eventJson(e, e.id)),
       skipped_duplicates: out.skipped,
       applied: out.applied.map(renderApplied),
+      ...learnedJson(out.learned, out.forgotten),
       summary,
       sync: syncJson(out.sync),
     });

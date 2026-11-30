@@ -3,29 +3,41 @@
 // Pure functions over a loaded vault: no fs, no git, no clock (the caller passes `now` and an
 // id factory), so the planner is unit-testable and reusable by `exo confirm` and `exo fix`.
 //
-// Outcome precedence: any error -> "error"; else any decision -> "pending"; else every event
-// already logged -> "duplicate"; else "logged" (records built, ready for ONE append).
+// Outcome precedence: any error -> "error"; else any name that does not resolve and has no hint
+// -> "unresolved" (nothing written, nothing parked: the agent sends the batch again with hints);
+// else a new metric to confirm -> "pending"; else every event already logged -> "duplicate"; else
+// "logged" (capture, events and the registry records the hints teach, ready for ONE write).
 
 import {
+  aliasRecordIds,
   buildCapture,
+  buildEntity,
   buildEvent,
   buildRegistry,
+  entityCandidates,
+  entityRecordIds,
   fold,
   hasLetterOrDigit,
   isMetricId,
   isPlainObject,
   isValidTimeZone,
   localDate,
+  metricCandidates,
   metricNotePath,
   normalizeMeasurement,
   proposeEntity,
   proposeMetric,
   renderNewMetricNote,
   resolveAt,
+  validateAlias,
+  validateAliasRemoved,
+  validateCreated,
   type CaptureRecord,
+  type EntityCandidate,
   type EventRecord,
   type LearnedAlias,
   type Located,
+  type MetricCandidate,
   type MetricDef,
   type MetricSuggestion,
   type NameResolution,
@@ -33,12 +45,19 @@ import {
   type Registry,
   type RegistryRecord,
   type ResolvedLog,
+  type Result,
 } from "@exoglia/core";
+import { idAfter, idsAfter } from "./write.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Batch shape
 
-/** Hints for a creation proposal: metric fields, or entity `tags` / `aliases`. */
+/**
+ * Hints for something new: metric fields (`metric`, `title`, `value_type`, `unit`, `agg`,
+ * `entity`) for a metric proposal, or the declaration of a new entity (`name` = its canonical
+ * name, `description`, `facets`, `tags`). `aliases` belong to the new metric when the event
+ * proposes one, else to the new entity.
+ */
 export interface Suggest {
   metric?: string;
   title?: string;
@@ -46,6 +65,9 @@ export interface Suggest {
   unit?: string;
   agg?: string;
   entity?: string;
+  name?: string;
+  description?: string;
+  facets?: Record<string, string>;
   aliases?: string[];
   tags?: string[];
 }
@@ -59,9 +81,10 @@ export interface BatchEvent {
   at?: string;
   same_as?: string;
   /**
-   * `true`: every name in this event that does not resolve exactly (the metric name or id, the
-   * entity) is something new: it is not compared with look-alikes but proposed for creation, to
-   * be confirmed with `exo confirm` like any creation. No effect on names that resolve exactly.
+   * `true`: every name in this event that does not resolve exactly is something new. A new
+   * entity is created in the same write (canonical name, description and facets from `suggest`,
+   * the dictated name as its alias); a new metric is proposed and confirmed with `exo confirm`.
+   * No effect on names that resolve exactly.
    */
   create?: boolean;
   suggest?: Suggest;
@@ -84,8 +107,9 @@ export interface BatchError {
 
 const BATCH_FIELDS = ["text", "dedupe", "tz", "events"];
 const EVENT_FIELDS = ["metric", "name", "value", "unit", "attrs", "at", "same_as", "create", "suggest"];
-const SUGGEST_STRING_FIELDS = ["metric", "title", "value_type", "unit", "agg", "entity"];
+const SUGGEST_STRING_FIELDS = ["metric", "title", "value_type", "unit", "agg", "entity", "name", "description"];
 const SUGGEST_LIST_FIELDS = ["aliases", "tags"];
+const SUGGEST_FIELDS = [...SUGGEST_STRING_FIELDS, ...SUGGEST_LIST_FIELDS, "facets"];
 
 function berr(event: number | null, field: string | null, code: string, message: string): BatchError {
   return { event, field, code, message };
@@ -256,10 +280,12 @@ function parseEvent(e: unknown, n: number, errors: BatchError[]): BatchEvent | u
           if (!Array.isArray(v) || v.some((x) => typeof x !== "string"))
             errors.push(berr(n, `suggest.${k}`, "bad-type", `${p}"suggest.${k}" must be an array of strings, got ${typeName(v)}`));
           else (out as Record<string, unknown>)[k] = [...v];
+        } else if (k === "facets") {
+          if (!isPlainObject(v) || Object.values(v).some((x) => typeof x !== "string" || x.trim() === ""))
+            errors.push(berr(n, "suggest.facets", "bad-type", `${p}"suggest.facets" must be an object of facet name to one non-empty text value, got ${typeName(v)}`));
+          else out.facets = { ...(v as Record<string, string>) };
         } else
-          errors.push(
-            berr(n, `suggest.${k}`, "unknown-field", `${p}unknown field "suggest.${k}" (allowed: ${[...SUGGEST_STRING_FIELDS, ...SUGGEST_LIST_FIELDS].join(", ")})`),
-          );
+          errors.push(berr(n, `suggest.${k}`, "unknown-field", `${p}unknown field "suggest.${k}" (allowed: ${SUGGEST_FIELDS.join(", ")})`));
       }
       ev.suggest = out;
     }
@@ -268,26 +294,7 @@ function parseEvent(e: unknown, n: number, errors: BatchError[]): BatchEvent | u
 }
 
 // ---------------------------------------------------------------------------------------------
-// Decisions (what the user must confirm)
-
-export type AliasDecision = {
-  kind: "alias";
-  /** 1-based numbers of the events that need it. */
-  events: number[];
-  /** `close`: a close match asked about; `same_as`: the batch said what the name means. */
-  reason: "close" | "same_as";
-  /** The name as written in the batch. */
-  alias: string;
-  metric: string;
-  /** Present when the alias targets an entity. */
-  entity_kind?: string;
-  name?: string;
-  /**
-   * Present when the name matches several metrics or entities exactly (an alias conflict): every
-   * one of them (metric ids, or entity names), the one asked about among them.
-   */
-  candidates?: string[];
-};
+// Decisions (what the user must confirm: only a new metric), unresolved names, what hints teach
 
 export type CreateMetricDecision = {
   kind: "create_metric";
@@ -301,34 +308,79 @@ export type CreateMetricDecision = {
   input: { name: string; value?: unknown; unit?: string; suggest?: MetricSuggestion };
 };
 
-export type CreateEntityDecision = {
-  kind: "create_entity";
-  events: number[];
-  metric: string;
-  entity_kind: string;
-  /** Canonical name of the new entity. */
-  name: string;
-  tags: string[];
-  aliases: string[];
-  /** The name as written in the batch. */
-  from: string;
-};
+/** The only question left for the user: creating a new metric. */
+export type Decision = CreateMetricDecision;
 
-export type Decision = AliasDecision | CreateMetricDecision | CreateEntityDecision;
+/**
+ * A name of the batch that did not resolve exactly and carries no hint (outcome `unresolved`).
+ * Listed once per name, with every event that uses it.
+ */
+export type Unresolved =
+  | {
+      kind: "entity";
+      events: number[];
+      /** The name as written in the batch (trimmed). */
+      name: string;
+      metric: string;
+      entity_kind: string;
+      /** `close`: similar names exist; `ambiguous`: it names several entities; `unknown`: neither. */
+      reason: "close" | "ambiguous" | "unknown";
+      /** Close matches first, then entities sharing a word, then every other entity of the metric. */
+      candidates: EntityCandidate[];
+    }
+  | {
+      kind: "metric";
+      events: number[];
+      name: string;
+      reason: "close" | "ambiguous";
+      /** Close matches first, then every other metric. */
+      candidates: MetricCandidate[];
+    };
+
+/** What a hint of the batch teaches, written in the same write as the events. */
+export type Learned =
+  | {
+      kind: "alias";
+      events: number[];
+      /** The name as written in the batch (trimmed). */
+      alias: string;
+      metric: string;
+      /** Present when the alias targets an entity. */
+      entity_kind?: string;
+      name?: string;
+      /** The name matched several targets exactly: learned aliases of it to the others are withdrawn. */
+      ambiguous?: boolean;
+    }
+  | {
+      kind: "entity";
+      events: number[];
+      metric: string;
+      entity_kind: string;
+      /** Canonical name of the new entity. */
+      name: string;
+      /** The name as written in the batch (among `aliases` unless it folds like `name`). */
+      from: string;
+      aliases: string[];
+      tags: string[];
+      description?: string;
+      facets?: Record<string, string>;
+    };
+
+/** A learned alias a hint withdraws (the name named several targets; the hint chose another). */
+export type Forgotten = { alias: string; metric: string; entity_kind?: string; name?: string };
 
 class Decisions {
   readonly list: Decision[] = [];
   private bySubject = new Map<string, { d: Decision; content: string }>();
 
   /** Adds a decision or merges it into an identical one; returns an error message on a conflict. */
-  add(d: Decision, subjects: string[], content: string, event: number, merge?: (into: Decision) => void): string | null {
+  add(d: Decision, subjects: string[], content: string, event: number): string | null {
     for (const s of subjects) {
       const hit = this.bySubject.get(s);
       if (!hit) continue;
       if (hit.content !== content)
         return `this conflicts with event${hit.d.events.length > 1 ? "s" : ""} ${hit.d.events.join(", ")} of the same batch, which ${describeDecisionShort(hit.d)}`;
       if (!hit.d.events.includes(event)) hit.d.events.push(event);
-      merge?.(hit.d);
       for (const s2 of subjects) if (!this.bySubject.has(s2)) this.bySubject.set(s2, hit);
       return null;
     }
@@ -340,14 +392,13 @@ class Decisions {
 }
 
 function describeDecisionShort(d: Decision): string {
-  switch (d.kind) {
-    case "alias":
-      return `maps "${d.alias}" to ${d.name !== undefined ? `"${d.name}"` : d.metric}`;
-    case "create_metric":
-      return `creates metric ${d.metric} for "${d.name}"`;
-    case "create_entity":
-      return `creates ${d.entity_kind} "${d.name}" under ${d.metric}`;
-  }
+  return `creates metric ${d.metric} for "${d.name}"`;
+}
+
+function describeLearnedShort(l: Learned): string {
+  return l.kind === "alias"
+    ? `maps "${l.alias}" to ${l.name !== undefined ? `"${l.name}"` : l.metric}`
+    : `creates ${l.entity_kind} "${l.name}" under ${l.metric}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -403,9 +454,17 @@ export function validateEventFields(
     else {
       const r = registry.resolveEntity(def.metric, raw, def.entity);
       if (r.kind === "exact") attrs[def.entity] = r.target.name;
-      else if (r.kind === "close")
-        errors.push(berr(null, field, "unresolved-entity", `${field} ${JSON.stringify(raw)} is not a known ${def.entity} of ${def.metric}; did you mean "${r.best.target.name}"?`));
-      else errors.push(berr(null, field, "unknown-entity", `${field} ${JSON.stringify(raw)} is not a known ${def.entity} of ${def.metric}; log it with exo log to propose it`));
+      else {
+        const what = r.kind === "close" && r.ambiguous ? `names several ${def.entity}s of ${def.metric}` : `is not a known ${def.entity} of ${def.metric}`;
+        errors.push(
+          berr(
+            null,
+            field,
+            "unresolved-entity",
+            `${field} ${JSON.stringify(raw)} ${what}; closest: ${closestNames(registry, def.metric, raw, def.entity)}. Use a name that resolves exactly (exo entities), or teach it first with exo alias add`,
+          ),
+        );
+      }
     }
   }
   if (input.at === undefined && input.ts === undefined) errors.push(berr(null, "at", "missing-field", "the event needs `at` or `ts`"));
@@ -414,6 +473,14 @@ export function validateEventFields(
   errors.push(...m.errors);
   if (errors.length > 0 || !m.value) return { ok: false, errors };
   return { ok: true, value: { metric: def.metric, ...m.value } };
+}
+
+/** Up to `n` closest entity names, quoted: those that score first, else the first by name; "none" when the metric has no entity. */
+export function closestNames(registry: Registry, metric: string, name: string, kind?: string, n = 5): string {
+  const all = entityCandidates(registry, metric, name, kind);
+  const scored = all.filter((c) => c.score !== undefined);
+  const pick = (scored.length > 0 ? scored : all).slice(0, n);
+  return pick.length === 0 ? `none (${metric} has no ${kind ?? "entity"} yet)` : pick.map((c) => `"${c.name}"`).join(", ");
 }
 
 function problemToError(p: Problem, event: number | null): BatchError {
@@ -478,6 +545,13 @@ export interface PlanInput {
   captureId?: string;
   /** 1-based event numbers to leave out (malformed events already reported by `parseBatch`). */
   exclude?: readonly number[];
+  /**
+   * Metrics this very write creates (`exo confirm`): an entity name under them that does not
+   * resolve is a new entity of the new metric, created with it (no candidates to choose from).
+   */
+  newMetrics?: ReadonlySet<string>;
+  /** The proposal being confirmed; named by the `created` records of entities it creates. */
+  proposal?: string;
 }
 
 /** One event of the batch after planning (also for skipped and pending ones, where known). */
@@ -494,14 +568,20 @@ export interface PlannedEvent {
   dedupe_key?: string;
 }
 
-export type PlanOutcome = "logged" | "pending" | "duplicate" | "error";
+export type PlanOutcome = "logged" | "unresolved" | "pending" | "duplicate" | "error";
 
 export interface BatchPlan {
   outcome: PlanOutcome;
   /** Every problem (outcome `error`). */
   errors: BatchError[];
-  /** Questions and creation proposals (outcome `pending`). */
+  /** Names without an exact match and without a hint (outcome `unresolved`). */
+  unresolved: Unresolved[];
+  /** New metrics to confirm (outcome `pending`). */
   decisions: Decision[];
+  /** What the batch's hints teach (aliases, new entities); written with the events. */
+  learned: Learned[];
+  /** Learned aliases the hints withdraw (outcome `logged` only). */
+  forgotten: Forgotten[];
   /** Events to append (not skipped), in batch order. Complete when outcome is logged or pending. */
   events: PlannedEvent[];
   /** 1-based numbers of the events skipped as already logged. */
@@ -513,6 +593,8 @@ export interface BatchPlan {
   /** Outcome `logged` only: the capture and the event records, in append order. */
   capture: CaptureRecord | null;
   records: EventRecord[];
+  /** Outcome `logged` only: alias, entity, created and alias-removed records the hints teach. */
+  registryRecords: RegistryRecord[];
 }
 
 type Work = {
@@ -521,7 +603,7 @@ type Work = {
   def?: MetricDef;
   /** same_as was consumed by the metric step. */
   sameAsUsed: boolean;
-  /** The metric is a proposed one (create_metric). */
+  /** The metric is a proposed one (create_metric) or created by this write. */
   proposed: boolean;
   dedupe_key?: string;
   planned?: PlannedEvent;
@@ -539,6 +621,18 @@ function aliasSubjectEntity(metric: string, kind: string, name: string): string 
   return `e\u0000${metric}\u0000${kind}\u0000${fold(name)}`;
 }
 
+function resolutionReason<T>(r: NameResolution<T>): "close" | "ambiguous" | "unknown" {
+  return r.kind === "close" ? (r.ambiguous ? "ambiguous" : "close") : "unknown";
+}
+
+/** Up to five closest metric ids, quoted. */
+function closestMetrics(reg: Registry, name: string): string {
+  return metricCandidates(reg, name)
+    .slice(0, 5)
+    .map((c) => c.metric)
+    .join(", ");
+}
+
 /** Plans one batch against the vault. Never throws on user input. */
 export function planBatch(input: PlanInput): BatchPlan {
   const { batch, vault } = input;
@@ -552,12 +646,53 @@ export function planBatch(input: PlanInput): BatchPlan {
   const work: Work[] = [];
   const proposedNotes: { path: string; text: string }[] = [];
 
-  const addDecision = (w: Work, d: Decision, subjects: string[], content: string, merge?: (into: Decision) => void): void => {
-    const why = decisions.add(d, subjects, content, w.index, merge);
-    if (why !== null) errors.push(berr(w.index, d.kind === "alias" || d.kind === "create_entity" ? "attrs" : "name", "conflicting-decision", `${evPrefix(w.index)}${describeDecisionShort(d)}, but ${why}`));
+  // Hints, keyed by the name they are about: every event naming that name uses them.
+  const learned: Learned[] = [];
+  const hints = new Map<string, { l: Learned; content: string }>();
+  const addHint = (index: number, field: string, l: Learned, subjects: string[], content: string, merge?: (into: Learned) => string | null): Learned | null => {
+    for (const s of subjects) {
+      const hit = hints.get(s);
+      if (!hit) continue;
+      if (hit.content !== content) {
+        errors.push(
+          berr(index, field, "conflicting-hint", `${evPrefix(index)}${describeLearnedShort(l)}, but this conflicts with event${hit.l.events.length > 1 ? "s" : ""} ${hit.l.events.join(", ")} of the same batch, which ${describeLearnedShort(hit.l)}`),
+        );
+        return null;
+      }
+      const why = merge?.(hit.l) ?? null;
+      if (why !== null) {
+        errors.push(berr(index, field, "conflicting-hint", `${evPrefix(index)}${why}`));
+        return null;
+      }
+      if (!hit.l.events.includes(index)) hit.l.events.push(index);
+      for (const s2 of subjects) if (!hints.has(s2)) hints.set(s2, hit);
+      return hit.l;
+    }
+    const entry = { l, content };
+    learned.push(l);
+    for (const s of subjects) hints.set(s, entry);
+    return l;
+  };
+
+  // Names with no exact match and no hint on their own event: a hint for the same name elsewhere
+  // in the batch decides them, else they are returned as unresolved.
+  const unresolved = new Map<string, Unresolved>();
+  const addUnresolved = (subject: string, u: Unresolved, index: number): void => {
+    const hit = unresolved.get(subject);
+    if (hit) {
+      if (!hit.events.includes(index)) hit.events.push(index);
+      return;
+    }
+    unresolved.set(subject, u);
+  };
+
+  const addDecision = (w: Work, d: Decision, subjects: string[], content: string): void => {
+    const why = decisions.add(d, subjects, content, w.index);
+    if (why !== null) errors.push(berr(w.index, "name", "conflicting-decision", `${evPrefix(w.index)}${describeDecisionShort(d)}, but ${why}`));
   };
 
   // Pass 1: dedupe and metric.
+  const deferredMetric: { w: Work; name: string; r: NameResolution<MetricDef> }[] = [];
   batch.events.forEach((ev, i) => {
     const index = i + 1;
     if (input.exclude?.includes(index)) return;
@@ -572,12 +707,25 @@ export function planBatch(input: PlanInput): BatchPlan {
     work.push(w);
     resolveMetricStep(w);
   });
+  for (const { w, name, r } of deferredMetric) {
+    const hit = hints.get(aliasSubjectMetric(name));
+    if (hit && hit.l.kind === "alias" && hit.l.entity_kind === undefined) {
+      w.def = reg.metric(hit.l.metric);
+      if (!hit.l.events.includes(w.index)) hit.l.events.push(w.index);
+      continue;
+    }
+    addUnresolved(
+      aliasSubjectMetric(name),
+      { kind: "metric", events: [w.index], name: name.trim(), reason: r.kind === "close" && r.ambiguous ? "ambiguous" : "close", candidates: metricCandidates(reg, name) },
+      w.index,
+    );
+  }
 
   function resolveMetricStep(w: Work): void {
     const { ev, index } = w;
     const p = evPrefix(index);
     // A declared id is used as is; any other value in `metric` is resolved like a `name`, so a
-    // typo in an id asks instead of proposing a new metric.
+    // typo in an id is returned as unresolved instead of proposing a new metric.
     const byId = ev.metric !== undefined;
     if (ev.metric !== undefined) {
       const d = reg.metric(ev.metric);
@@ -601,22 +749,17 @@ export function planBatch(input: PlanInput): BatchPlan {
       w.sameAsUsed = true;
       const s = reg.resolveMetric(ev.same_as);
       if (s.kind !== "exact") {
-        errors.push(berr(index, "same_as", "unknown-same-as", `${p}same_as ${JSON.stringify(ev.same_as)} does not name an existing metric${s.kind === "close" ? ` (did you mean "${s.best.target.metric}"?)` : ""}`));
+        errors.push(berr(index, "same_as", "unknown-same-as", `${p}same_as ${JSON.stringify(ev.same_as)} does not name an existing metric; closest: ${closestMetrics(reg, ev.same_as)}`));
         return;
       }
       w.def = s.target;
-      const d: AliasDecision = { kind: "alias", events: [index], reason: "same_as", alias: name.trim(), metric: s.target.metric };
-      const cands = ambiguousCandidates(r, (m) => m.metric);
-      if (cands?.includes(s.target.metric)) d.candidates = cands;
-      addDecision(w, d, [aliasSubjectMetric(name)], `alias:${s.target.metric}`);
+      const l: Learned = { kind: "alias", events: [index], alias: name.trim(), metric: s.target.metric };
+      if (r.kind === "close" && r.ambiguous) l.ambiguous = true;
+      addHint(index, "same_as", l, [aliasSubjectMetric(name)], `alias:${s.target.metric}`);
       return;
     }
     if (r.kind === "close" && !ev.create) {
-      w.def = r.best.target;
-      const d: AliasDecision = { kind: "alias", events: [index], reason: "close", alias: name.trim(), metric: r.best.target.metric };
-      const cands = ambiguousCandidates(r, (m) => m.metric);
-      if (cands) d.candidates = cands;
-      addDecision(w, d, [aliasSubjectMetric(name)], `alias:${r.best.target.metric}`);
+      deferredMetric.push({ w, name, r });
       return;
     }
     if (ev.metric !== undefined) {
@@ -651,26 +794,21 @@ export function planBatch(input: PlanInput): BatchPlan {
     const def = r.value;
     w.def = def;
     w.proposed = true;
-    addDecision(
-      w,
-      { kind: "create_metric", events: [index], name: inp.name, metric: def.metric, def, input: inp },
-      [aliasSubjectMetric(inp.name), `id\u0000${def.metric}`],
-      `create:${JSON.stringify(def)}`,
-    );
+    addDecision(w, { kind: "create_metric", events: [index], name: inp.name, metric: def.metric, def, input: inp }, [aliasSubjectMetric(inp.name), `id\u0000${def.metric}`], `create:${JSON.stringify(def)}`);
     if (!proposedNotes.some((n) => n.path === metricNotePath(def.metric)))
       proposedNotes.push({ path: metricNotePath(def.metric), text: renderNewMetricNote(def, localDate(input.now.toISOString(), tz)) });
   }
 
   // Entities under proposed metrics resolve against a registry that includes the proposed notes.
   const entityReg: Registry =
-    proposedNotes.length === 0
-      ? reg
-      : buildRegistry({ notes: [...vault.files.notes, ...proposedNotes], records: vault.registryRecords });
+    proposedNotes.length === 0 ? reg : buildRegistry({ notes: [...vault.files.notes, ...proposedNotes], records: vault.registryRecords });
 
   // Pass 2: entity, measurement, time.
+  const deferredEntity: { w: Work; kind: string; subject: string; u: Unresolved }[] = [];
   for (const w of work) {
     const def = w.def;
     if (!def) continue;
+    if (input.newMetrics?.has(def.metric)) w.proposed = true;
     defs.set(def.metric, def);
     const { ev, index } = w;
     const p = evPrefix(index);
@@ -690,7 +828,7 @@ export function planBatch(input: PlanInput): BatchPlan {
       }
       const r = entityReg.resolveEntity(def.metric, raw, kind);
       const subject = aliasSubjectEntity(def.metric, kind, raw);
-      const cands = ambiguousCandidates(r, (e) => e.name);
+      const entitySuggest = ev.suggest?.name !== undefined || ev.suggest?.description !== undefined || ev.suggest?.facets !== undefined;
       if (r.kind === "exact") {
         attrs[kind] = r.target.name;
       } else if (ev.same_as !== undefined && !w.sameAsUsed) {
@@ -698,44 +836,36 @@ export function planBatch(input: PlanInput): BatchPlan {
         const s = entityReg.resolveEntity(def.metric, ev.same_as, kind);
         if (s.kind !== "exact") {
           errors.push(
-            berr(index, "same_as", "unknown-same-as", `${p}same_as ${JSON.stringify(ev.same_as)} does not name an existing ${kind} of ${def.metric}${s.kind === "close" ? ` (did you mean "${s.best.target.name}"?)` : ""}`),
+            berr(
+              index,
+              "same_as",
+              "unknown-same-as",
+              `${p}same_as ${JSON.stringify(ev.same_as)} ${s.kind === "close" && s.ambiguous ? "names several" : "does not name an existing"} ${kind} of ${def.metric}; closest: ${closestNames(entityReg, def.metric, ev.same_as, kind)}`,
+            ),
           );
           continue;
         }
         attrs[kind] = s.target.name;
-        const d: AliasDecision = { kind: "alias", events: [index], reason: "same_as", alias: raw.trim(), metric: def.metric, entity_kind: kind, name: s.target.name };
-        if (cands?.some((c) => fold(c) === fold(s.target.name))) d.candidates = cands;
-        addDecision(w, d, [subject], `alias:${fold(s.target.name)}`);
-      } else if (r.kind === "close" && !ev.create) {
-        attrs[kind] = r.best.target.name;
-        const d: AliasDecision = { kind: "alias", events: [index], reason: "close", alias: raw.trim(), metric: def.metric, entity_kind: kind, name: r.best.target.name };
-        if (cands) d.candidates = cands;
-        addDecision(w, d, [subject], `alias:${fold(r.best.target.name)}`);
-      } else {
-        const s: { tags?: string[]; aliases?: string[] } = {};
-        if (ev.suggest?.tags !== undefined) s.tags = ev.suggest.tags;
-        // suggest.aliases belong to the metric when this event proposes one, else to the entity.
-        if (ev.suggest?.aliases !== undefined && !w.proposed) s.aliases = ev.suggest.aliases;
-        const pr = proposeEntity(entityReg, { metric: def.metric, entity_kind: kind, name: raw, suggest: s });
-        if (!pr.ok) {
-          for (const x of pr.problems)
-            errors.push(berr(index, field, x.code, `${p}cannot propose a new ${kind} ${JSON.stringify(raw)} under ${def.metric}: ${x.message}`));
-          continue;
-        }
-        const d = pr.value;
-        attrs[kind] = d.name;
-        addDecision(
-          w,
-          { kind: "create_entity", events: [index], metric: d.metric, entity_kind: d.entity_kind, name: d.name, tags: d.tags, aliases: d.aliases, from: raw.trim() },
-          [subject, aliasSubjectEntity(d.metric, d.entity_kind, d.name)],
-          `create:${d.name}`,
-          // Hints from several events naming the same new entity are combined.
-          (into) => {
-            if (into.kind !== "create_entity") return;
-            for (const t of d.tags) if (!into.tags.includes(t)) into.tags.push(t);
-            for (const a of d.aliases) if (!into.aliases.some((x) => fold(x) === fold(a))) into.aliases.push(a);
-          },
+        const l: Learned = { kind: "alias", events: [index], alias: raw.trim(), metric: def.metric, entity_kind: kind, name: s.target.name };
+        if (r.kind === "close" && r.ambiguous) l.ambiguous = true;
+        addHint(index, "same_as", l, [subject], `alias:${fold(s.target.name)}`);
+      } else if (ev.create || w.proposed) {
+        entityHandled = true;
+        const created = createEntityHint(w, def, kind, raw, subject);
+        if (created === null) continue;
+        attrs[kind] = created;
+      } else if (entitySuggest) {
+        errors.push(
+          berr(index, "create", "suggest-without-create", `${p}"suggest.name", "suggest.description" and "suggest.facets" describe a new ${kind}; add "create": true to create ${JSON.stringify(raw.trim())}, or send "same_as" with an existing ${kind}`),
         );
+        continue;
+      } else {
+        deferredEntity.push({
+          w,
+          kind,
+          subject,
+          u: { kind: "entity", events: [index], name: raw.trim(), metric: def.metric, entity_kind: kind, reason: resolutionReason(r), candidates: entityCandidates(entityReg, def.metric, raw, kind) },
+        });
       }
     }
     // An unused same_as must agree with what the name resolved to.
@@ -750,7 +880,7 @@ export function planBatch(input: PlanInput): BatchPlan {
       }
       if (!metricAgrees && !entityAgrees) {
         // How to change an earlier answer: the learned alias that makes the name resolve names the
-        // capture that taught it (exo undo of that capture forgets it).
+        // capture that taught it (exo undo of that capture forgets it), or is withdrawn directly.
         const rawEntity = kind !== null && typeof ev.attrs?.[kind] === "string" ? (ev.attrs[kind] as string) : undefined;
         const taught =
           (rawEntity !== undefined && entityName !== undefined && kind !== null
@@ -760,8 +890,8 @@ export function planBatch(input: PlanInput): BatchPlan {
           taught === undefined
             ? ""
             : taught.capture !== undefined
-              ? `; "${taught.alias}" means that because an earlier confirmed answer (capture ${taught.capture}) taught it. To change the answer, undo that capture with exo undo ${taught.capture} (this also removes its events), then send the batch again`
-              : `; "${taught.alias}" means that because of the learned alias record ${taught.id} in ${taught.file}`;
+              ? `; "${taught.alias}" means that because an earlier answer (capture ${taught.capture}) taught it. To change the answer, withdraw the alias with exo alias rm ${def.metric} ${JSON.stringify(taught.alias)} (or undo that capture with exo undo ${taught.capture}, which also removes its events), then send the batch again`
+              : `; "${taught.alias}" means that because of the learned alias record ${taught.id} in ${taught.file}; withdraw it with exo alias rm ${def.metric} ${JSON.stringify(taught.alias)}`;
         errors.push(
           berr(
             index,
@@ -782,8 +912,67 @@ export function planBatch(input: PlanInput): BatchPlan {
     if (w.dedupe_key !== undefined) w.planned.dedupe_key = w.dedupe_key;
   }
 
+  /** Applies `create` for an entity name: the canonical name of the new entity, or null (error pushed). */
+  function createEntityHint(w: Work, def: MetricDef, kind: string, raw: string, subject: string): string | null {
+    const { ev, index } = w;
+    const p = evPrefix(index);
+    const field = `attrs.${kind}`;
+    const s = ev.suggest ?? {};
+    if (s.name !== undefined) {
+      const t = entityReg.resolveEntity(def.metric, s.name, kind);
+      if (t.kind === "exact" || (t.kind === "close" && t.ambiguous)) {
+        const owner = t.kind === "exact" ? `the ${kind} "${t.target.name}"` : [t.best, ...t.others].map((c) => `"${c.target.name}"`).join(" and ");
+        errors.push(
+          berr(index, "suggest.name", "name-taken", `${p}cannot create ${kind} ${JSON.stringify(s.name)} under ${def.metric}: the name already names ${owner}; send "same_as" with it instead of "create"`),
+        );
+        return null;
+      }
+    }
+    const extraAliases = s.aliases !== undefined && !w.proposed ? s.aliases : [];
+    const suggest: { tags?: string[]; aliases?: string[]; description?: string; facets?: Record<string, string> } = { aliases: [...extraAliases, raw.trim()] };
+    if (s.tags !== undefined) suggest.tags = s.tags;
+    if (s.description !== undefined) suggest.description = s.description;
+    if (s.facets !== undefined) suggest.facets = s.facets;
+    const pr = proposeEntity(entityReg, { metric: def.metric, entity_kind: kind, name: s.name ?? raw, suggest });
+    if (!pr.ok) {
+      for (const x of pr.problems)
+        errors.push(berr(index, x.field === "name" || x.field === undefined ? field : `suggest.${x.field}`, x.code, `${p}cannot create ${kind} ${JSON.stringify((s.name ?? raw).trim())} under ${def.metric}: ${x.message}`));
+      return null;
+    }
+    const d = pr.value;
+    const l: Learned = { kind: "entity", events: [index], metric: d.metric, entity_kind: d.entity_kind, name: d.name, from: raw.trim(), aliases: d.aliases, tags: d.tags };
+    if (d.description !== undefined) l.description = d.description;
+    if (d.facets !== undefined) l.facets = d.facets;
+    const got = addHint(index, field, l, [subject, aliasSubjectEntity(d.metric, d.entity_kind, d.name)], `create:${fold(d.name)}`, (into) => {
+      // Several events naming the same new entity: their hints are combined.
+      if (into.kind !== "entity") return null;
+      for (const [k, v] of Object.entries(d.facets ?? {})) {
+        const have = into.facets?.[k];
+        if (have !== undefined && have !== v) return `facet ${k} of the new ${kind} "${d.name}" is ${JSON.stringify(v)} here but ${JSON.stringify(have)} in event ${into.events.join(", ")}`;
+      }
+      if (d.description !== undefined && into.description !== undefined && into.description !== d.description)
+        return `the new ${kind} "${d.name}" gets two different descriptions in this batch`;
+      for (const a of d.aliases) if (!into.aliases.some((x) => fold(x) === fold(a))) into.aliases.push(a);
+      for (const t of d.tags) if (!into.tags.includes(t)) into.tags.push(t);
+      if (d.facets !== undefined) into.facets = { ...(into.facets ?? {}), ...d.facets };
+      if (d.description !== undefined) into.description = d.description;
+      return null;
+    });
+    return got === null ? null : d.name;
+  }
+
+  for (const { w, kind, subject, u } of deferredEntity) {
+    const hit = hints.get(subject);
+    if (hit !== undefined) {
+      if (!hit.l.events.includes(w.index)) hit.l.events.push(w.index);
+      if (w.planned) w.planned.attrs[kind] = hit.l.name;
+      continue;
+    }
+    addUnresolved(subject, u, w.index);
+  }
+
   // Capture id first, so it sorts before the events it describes.
-  const captureId = errors.length === 0 ? (input.captureId ?? input.newId()) : null;
+  const captureId = errors.length === 0 && unresolved.size === 0 ? (input.captureId ?? input.newId()) : null;
 
   // Pass 3: sessions and set indexes (README "Sessions and set index").
   // The indexes are built once per plan (one pass over the log), not per event.
@@ -795,6 +984,7 @@ export function planBatch(input: PlanInput): BatchPlan {
   }
   const index = new SetIndex(setMetrics, vault.log.events);
   const batchSessions = new Map<string, string>();
+  const writing = errors.length === 0 && unresolved.size === 0;
   for (const e of planned) {
     if (!setMetrics.has(e.metric)) continue;
     const kind = setMetrics.get(e.metric) ?? null;
@@ -802,7 +992,7 @@ export function planBatch(input: PlanInput): BatchPlan {
     let session = batchSessions.get(key);
     if (session === undefined) {
       session = index.session(e.metric, e.date);
-      session ??= errors.length === 0 ? input.newId() : undefined;
+      session ??= writing ? input.newId() : undefined;
       if (session !== undefined) batchSessions.set(key, session);
     }
     if (session !== undefined) e.session = session;
@@ -812,13 +1002,30 @@ export function planBatch(input: PlanInput): BatchPlan {
     index.add(e.metric, e.date, kind === null ? undefined : e.attrs[kind]);
   }
 
-  // Report in batch order: errors by event number (batch-level first), decisions by first event.
+  // Report in batch order: errors by event number (batch-level first), the rest by first event.
   const byEvent = <T>(xs: T[], key: (x: T) => number): T[] =>
     xs.map((x, i) => ({ x, i })).sort((a, b) => key(a.x) - key(b.x) || a.i - b.i).map((y) => y.x);
   const sortedErrors = byEvent(errors, (e) => e.event ?? 0);
   const sortedDecisions = byEvent(decisions.list, (d) => Math.min(...d.events));
-  const base = { errors: sortedErrors, decisions: sortedDecisions, events: planned, skipped, tz, defs, capture: null, records: [] as EventRecord[] };
+  const sortedUnresolved = byEvent([...unresolved.values()], (u) => Math.min(...u.events));
+  for (const l of learned) l.events.sort((a, b) => a - b);
+  const sortedLearned = byEvent(learned, (l) => Math.min(...l.events));
+  const base = {
+    errors: sortedErrors,
+    unresolved: sortedUnresolved,
+    decisions: sortedDecisions,
+    learned: sortedLearned,
+    forgotten: [] as Forgotten[],
+    events: planned,
+    skipped,
+    tz,
+    defs,
+    capture: null,
+    records: [] as EventRecord[],
+    registryRecords: [] as RegistryRecord[],
+  };
   if (errors.length > 0) return { ...base, outcome: "error", events: [] };
+  if (unresolved.size > 0) return { ...base, outcome: "unresolved", events: [] };
   if (decisions.list.length > 0) return { ...base, outcome: "pending" };
   if (planned.length === 0) return { ...base, outcome: "duplicate" };
 
@@ -846,8 +1053,84 @@ export function planBatch(input: PlanInput): BatchPlan {
     if (r.ok) records.push(r.value);
     else buildErrors.push(...r.problems.map((p) => problemToError(p, e.index)));
   }
-  if (buildErrors.length > 0 || !cap.ok) return { ...base, outcome: "error", errors: buildErrors, events: [] };
-  return { ...base, outcome: "logged", capture: cap.value, records };
+  const taught = learnedRecords(sortedLearned, { reg: entityReg, records: vault.registryRecords, writer: input.writer, now: input.now, newId: input.newId, capture: capId, proposal: input.proposal });
+  if (!taught.ok) buildErrors.push(...taught.problems.map((p) => problemToError(p, null)));
+  if (buildErrors.length > 0 || !cap.ok || !taught.ok) return { ...base, outcome: "error", errors: buildErrors, events: [] };
+  return { ...base, outcome: "logged", capture: cap.value, records, registryRecords: taught.value.records, forgotten: taught.value.forgotten };
+}
+
+/**
+ * The registry records of what the hints teach: an `alias` per learned name (after every alias
+ * record of the same name and target, so it is in effect on every clone), `alias-removed` for
+ * learned aliases of an ambiguous name to the other targets, and an `entity` plus a `created`
+ * record (naming the capture, and the proposal when one is confirmed) per new entity.
+ */
+export function learnedRecords(
+  learned: readonly Learned[],
+  o: { reg: Registry; records: readonly Located<RegistryRecord>[]; writer: string; now: Date; newId: () => string; capture: string; proposal?: string | undefined },
+): Result<{ records: RegistryRecord[]; forgotten: Forgotten[] }> {
+  const recordedAt = o.now.toISOString();
+  const base = { recorded_at: recordedAt, src: o.writer };
+  const records: RegistryRecord[] = [];
+  const problems: Problem[] = [];
+  const forget: LearnedAlias[] = [];
+  const push = <T extends RegistryRecord>(r: Result<T>): void => {
+    if (r.ok) records.push(r.value);
+    else problems.push(...r.problems);
+  };
+  for (const l of learned) {
+    if (l.kind === "alias") {
+      const target = l.entity_kind !== undefined && l.name !== undefined ? { entity_kind: l.entity_kind, name: l.name } : {};
+      if (l.ambiguous) {
+        const isTarget = (x: LearnedAlias) =>
+          l.entity_kind !== undefined && l.name !== undefined
+            ? x.metric === l.metric && x.entity_kind === l.entity_kind && x.name !== undefined && fold(x.name) === fold(l.name)
+            : x.metric === l.metric && x.entity_kind === undefined;
+        const sameScope = (x: LearnedAlias) => (l.entity_kind !== undefined ? x.metric === l.metric && x.entity_kind === l.entity_kind : x.entity_kind === undefined);
+        for (const x of o.reg.learnedAliases) if (fold(x.alias) === fold(l.alias) && sameScope(x) && !isTarget(x)) forget.push(x);
+        // Already learned for this target (on another clone): withdrawing the others is enough.
+        if (o.reg.learnedAliases.some((x) => fold(x.alias) === fold(l.alias) && isTarget(x))) continue;
+      }
+      push(validateAlias({ kind: "alias", id: idAfter(o.newId, o.now, aliasRecordIds(o.records, { alias: l.alias, metric: l.metric, ...target })), ...base, alias: l.alias, metric: l.metric, ...target, capture: o.capture }));
+    } else {
+      push(
+        buildEntity({
+          id: idAfter(o.newId, o.now, entityRecordIds(o.records, l)),
+          ...base,
+          metric: l.metric,
+          entity_kind: l.entity_kind,
+          name: l.name,
+          aliases: l.aliases,
+          ...(l.description === undefined ? {} : { description: l.description }),
+          ...(l.facets === undefined ? {} : { facets: l.facets }),
+          ...(l.tags.length > 0 ? { tags: l.tags } : {}),
+          capture: o.capture,
+        }),
+      );
+      push(
+        validateCreated({
+          kind: "created",
+          id: o.newId(),
+          ...base,
+          what: "entity",
+          metric: l.metric,
+          ...(o.proposal === undefined ? {} : { proposal: o.proposal }),
+          capture: o.capture,
+          entity_kind: l.entity_kind,
+          name: l.name,
+        }),
+      );
+    }
+  }
+  // An `alias-removed` only takes effect when its id is greater than the alias record's.
+  const forgetId = idsAfter(o.now, forget.map((x) => x.id));
+  const forgotten: Forgotten[] = [];
+  for (const x of forget) {
+    const target = x.entity_kind !== undefined && x.name !== undefined ? { entity_kind: x.entity_kind, name: x.name } : {};
+    push(validateAliasRemoved({ kind: "alias-removed", id: forgetId(), ...base, alias: x.alias, metric: x.metric, ...target, capture: o.capture }));
+    forgotten.push({ alias: x.alias, metric: x.metric, ...target });
+  }
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, value: { records, forgotten } };
 }
 
 /** The learned alias in effect that maps `name` to this target, if any. */
@@ -859,11 +1142,6 @@ function learnedFor(reg: Registry, name: string, t: { metric: string; entity_kin
       l.metric === t.metric &&
       (t.name === undefined ? l.entity_kind === undefined : l.entity_kind === t.entity_kind && l.name !== undefined && fold(l.name) === fold(t.name)),
   );
-}
-
-/** The names of every candidate when a name matched several targets exactly, else undefined. */
-function ambiguousCandidates<T>(r: NameResolution<T>, key: (t: T) => string): string[] | undefined {
-  return r.kind === "close" && r.ambiguous ? [r.best, ...r.others].map((c) => key(c.target)) : undefined;
 }
 
 function metricSuggest(s: Suggest | undefined): MetricSuggestion | undefined {

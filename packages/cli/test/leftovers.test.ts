@@ -49,7 +49,8 @@ function allLines(v: TestVault, dir: "events" | "registry"): Record<string, unkn
 const BATCH = {
   text: "zercher squat 5x100; sparring 40 min",
   events: [
-    { metric: "gym.set", attrs: { exercise: "zercher squat", reps: 5, kg: 100 } },
+    // A new exercise (created by the hint in the same write) and a new metric (to be confirmed).
+    { metric: "gym.set", attrs: { exercise: "zercher squat", reps: 5, kg: 100 }, create: true },
     { name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring", value_type: "duration", unit: "min", agg: "sum" } },
   ],
 };
@@ -264,7 +265,7 @@ function seedRegistry(v: TestVault, file: string, records: unknown[]): void {
   v.git(["commit", "-qm", "seed registry"]);
 }
 
-describe("clock skew: a confirmed answer takes effect at once", () => {
+describe("clock skew: a learned answer takes effect at once", () => {
   test("audit reproduction: an alias removed on a clone ten minutes ahead is learned again at 10:03", async () => {
     const v = makeVault({ now: "2026-11-23T10:03:00.000Z" });
     const ent = (name: string, i: number) => ({
@@ -285,9 +286,8 @@ describe("clock skew: a confirmed answer takes effect at once", () => {
       { kind: "alias-removed", id: idAt("2026-11-23T10:10:00.001Z"), recorded_at: "2026-11-23T10:10:00.001Z", src: "hermes", alias: "press", metric: "gym.set", entity_kind: "exercise", name: "overhead press" },
     ]);
     const batch = { text: "press 5x40", events: [{ metric: "gym.set", attrs: { exercise: "press", reps: 5, kg: 40 }, same_as: "overhead press" }] };
-    const id = proposalOf((await log(v, batch)).stdout);
-    expect(id).not.toBe("");
-    const c = await v.exo(["confirm", id]);
+    // The hint is applied by exo log itself, in the same write as the event.
+    const c = await log(v, batch);
     expect(c.stderr).toBe("");
     expect(c.code).toBe(0);
     expect(c.stdout).toContain('Learned: "press" = "overhead press" (gym.set exercise)');
@@ -299,32 +299,34 @@ describe("clock skew: a confirmed answer takes effect at once", () => {
     expect(v.lines(EVENTS).filter((l) => l.kind === "event").map((e) => (e.attrs as Record<string, unknown>).exercise)).toEqual(["overhead press", "overhead press"]);
   });
 
-  test("an entity re-declared (import) on a clone whose clock is behind still wins", async () => {
+  test("an import does not re-declare an entity that is already declared (also on a clone whose clock is behind)", async () => {
     const v = makeVault({ now: "2026-11-23T10:03:00.000Z" });
     seedRegistry(v, "Metrics/registry/hermes.jsonl", [
       { kind: "entity", id: idAt("2026-11-23T10:10:00.000Z"), recorded_at: "2026-11-23T10:10:00.000Z", src: "hermes", metric: "gym.set", entity_kind: "exercise", name: "bench press", tags: ["legs"], aliases: [] },
     ]);
-    const r = await v.exo(["import", "wetware", join(import.meta.dir, "fixtures", "wetware-export.json")]);
+    const r = await v.exo(["--json", "import", "wetware", join(import.meta.dir, "fixtures", "wetware-export.json")]);
     expect(r.code).toBe(0);
+    expect((r.json as { entities: { already_declared: string[] } }).entities.already_declared).toContain("bench press");
+    expect(v.lines("Metrics/registry/import-wetware.jsonl").filter((l) => l.name === "bench press")).toEqual([]);
     const ents = await v.exo(["--json", "entities", "--metric", "gym.set"]);
     const bench = (ents.json as { entities: { name: string; tags: string[] }[] }).entities.find((e) => e.name === "bench press");
-    expect(bench?.tags).toEqual(["chest", "push"]);
+    expect(bench?.tags).toEqual(["legs"]);
   });
 
-  test("same_as contradicting an earlier confirmed answer says which capture to undo", async () => {
+  test("same_as contradicting an earlier answer says how to withdraw it (alias rm, or undo the capture)", async () => {
     const v = makeVault();
     seedRegistry(v, "Metrics/registry/seed.jsonl", [
       { kind: "entity", id: "01KA0000000000000000000001", recorded_at: "2026-11-01T00:00:00.000Z", src: "seed", metric: "gym.set", entity_kind: "exercise", name: "overhead press", tags: [], aliases: [] },
       { kind: "entity", id: "01KA0000000000000000000002", recorded_at: "2026-11-01T00:00:00.000Z", src: "seed", metric: "gym.set", entity_kind: "exercise", name: "bench press", tags: [], aliases: [] },
     ]);
-    const id = proposalOf((await log(v, { text: "press 5x40", events: [{ metric: "gym.set", attrs: { exercise: "press", reps: 5, kg: 40 }, same_as: "overhead press" }] })).stdout);
-    const c = await v.exo(["--json", "confirm", id]);
+    const c = await v.exo(["--json", "log"], { stdin: JSON.stringify({ text: "press 5x40", events: [{ metric: "gym.set", attrs: { exercise: "press", reps: 5, kg: 40 }, same_as: "overhead press" }] }) });
     const capture = (c.json as { capture: string }).capture;
     const r = await log(v, { text: "press 5x40", events: [{ metric: "gym.set", attrs: { exercise: "press", reps: 5, kg: 40 }, same_as: "bench press" }] });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('same_as "bench press" contradicts the event, which already resolves to "overhead press"');
     expect(r.stderr).toContain(`capture ${capture}`);
     expect(r.stderr).toContain(`exo undo ${capture}`);
+    expect(r.stderr).toContain('exo alias rm gym.set "press"');
   });
 });
 
@@ -395,12 +397,12 @@ describe("a new name that only looks like an existing one", () => {
     });
   }
 
-  test("a name that differs by real letters is proposed as usual", async () => {
+  test("a name that differs by real letters is created as usual", async () => {
     const v = makeVault();
     seed(v);
     const r = await log(v, { text: "triceps curl", events: [{ metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10 }, create: true }] });
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('Create exercise "triceps curl" under gym.set');
+    expect(r.stdout).toContain('Created exercise "triceps curl" under gym.set');
   });
 
   test("a metric name that only looks like an existing metric is refused", async () => {

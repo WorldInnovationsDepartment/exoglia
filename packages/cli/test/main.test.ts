@@ -122,7 +122,7 @@ describe("dispatch", () => {
 
   test("every command has its own module exporting run()", async () => {
     const names = Object.keys(COMMANDS).sort();
-    expect(names).toEqual(["check", "confirm", "entities", "fix", "hooks", "import", "log", "metrics", "panel", "panels", "query", "status", "undo"]);
+    expect(names).toEqual(["alias", "check", "confirm", "entities", "entity", "fix", "hooks", "import", "log", "metrics", "panel", "panels", "query", "status", "undo"]);
     for (const name of names) {
       const mod = await COMMANDS[name]!();
       expect(typeof mod.run).toBe("function");

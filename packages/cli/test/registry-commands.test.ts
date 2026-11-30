@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { cleanupTemps } from "./helpers/repo.ts";
-import { aliasLine, entityLine, seedRegistry, snapshot } from "./helpers/seed.ts";
+import { aliasLine, entityLine, ev, newId, seedEvents, seedRegistry, snapshot } from "./helpers/seed.ts";
 import { makeVault } from "./helpers/vault.ts";
 
 afterAll(cleanupTemps);
@@ -74,11 +74,11 @@ test("exo entities lists both exercises with tags and the learned alias", async 
   expect(r.code).toBe(0);
   expect(r.stdout).toBe(
     [
-      "| metric | kind | name | tags | aliases |",
-      "| --- | --- | --- | --- | --- |",
-      "| gym.set | exercise | dumbbell bench press | chest, push | dumbbell press |",
-      "| gym.set | exercise | cable pull vertical | back |  |",
-      "| habit.read | book | thinking in systems | systems |  |",
+      "| metric | kind | name | description | facets | tags | aliases |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      "| gym.set | exercise | dumbbell bench press |  |  | chest, push | dumbbell press |",
+      "| gym.set | exercise | cable pull vertical |  |  | back |  |",
+      "| habit.read | book | thinking in systems |  |  | systems |  |",
       "",
     ].join("\n"),
   );
@@ -113,7 +113,7 @@ test("exo entities with an empty registry prints the header and (no rows)", asyn
   const v = makeVault();
   const r = await v.exo(["entities"]);
   expect(r.code).toBe(0);
-  expect(r.stdout).toBe("| metric | kind | name | tags | aliases |\n| --- | --- | --- | --- | --- |\n\n(no rows)\n");
+  expect(r.stdout).toBe("| metric | kind | name | description | facets | tags | aliases |\n| --- | --- | --- | --- | --- | --- | --- |\n\n(no rows)\n");
   const filtered = await v.exo(["entities", "--metric", "gym.set"]);
   expect(filtered.code).toBe(0);
   expect(filtered.stdout).toContain("(no rows)");
@@ -149,5 +149,94 @@ test("metrics and entities work with no writer id and write nothing", async () =
   const before = snapshot(v);
   expect((await v.exo(["metrics"])).code).toBe(0);
   expect((await v.exo(["entities"])).stdout).toContain("squat");
+  expect(snapshot(v)).toBe(before);
+});
+
+// --- unify-exercise-taxonomy: facets, merges (tasks 1.4 and 2.3) -------------------------------
+
+const GYM_FACETS = (v: ReturnType<typeof makeVault>) =>
+  v.write("Metrics/gym.set.md", v.read("Metrics/gym.set.md").replace("entity: exercise\n", "entity: exercise\nfacets: [equipment, muscle, movement]\n"));
+
+const mergeLine = (o: { from: string; into: string; id?: string; src?: string }) =>
+  JSON.stringify({ kind: "merge", id: o.id ?? newId(), recorded_at: "2026-11-23T09:00:00.000Z", src: o.src ?? "mac", metric: "gym.set", entity_kind: "exercise", from: o.from, into: o.into });
+
+function mergedVault() {
+  const v = makeVault();
+  GYM_FACETS(v);
+  seedRegistry(v, [
+    entityLine({ metric: "gym.set", kind: "exercise", name: "vertical pull" }),
+    entityLine({ metric: "gym.set", kind: "exercise", name: "cable pull vertical", aliases: ["pull vertical"] }),
+    JSON.stringify({
+      kind: "entity", id: newId(), recorded_at: "2026-11-23T09:00:00.000Z", src: "mac", metric: "gym.set", entity_kind: "exercise",
+      name: "lat pulldown", description: "cable, bar pulled to the chest", facets: { equipment: "cable", muscle: "back", movement: "pull" },
+      tags: ["cable", "back", "pull"], aliases: [],
+    }),
+    mergeLine({ from: "vertical pull", into: "lat pulldown" }),
+    mergeLine({ from: "cable pull vertical", into: "lat pulldown" }),
+  ]);
+  return v;
+}
+
+test("exo entities on a merged registry: one row with description, facets and every name", async () => {
+  const v = mergedVault();
+  const r = await v.exo(["entities", "--metric", "gym.set"]);
+  expect(r.code).toBe(0);
+  expect(r.stderr).toBe("");
+  expect(r.stdout).toBe(
+    [
+      "| metric | kind | name | description | facets | tags | aliases |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      "| gym.set | exercise | lat pulldown | cable, bar pulled to the chest | equipment=cable, muscle=back, movement=pull | cable, back, pull | vertical pull, cable pull vertical, pull vertical |",
+      "",
+    ].join("\n"),
+  );
+  const j = await v.exo(["--json", "entities", "--metric", "gym.set"]);
+  expect(j.json).toEqual({
+    status: "ok",
+    entities: [
+      {
+        metric: "gym.set",
+        kind: "exercise",
+        name: "lat pulldown",
+        description: "cable, bar pulled to the chest",
+        facets: { equipment: "cable", muscle: "back", movement: "pull" },
+        tags: ["cable", "back", "pull"],
+        aliases: ["vertical pull", "cable pull vertical", "pull vertical"],
+        src: "mac",
+        recorded_at: "2026-11-23T09:00:00.000Z",
+      },
+    ],
+  });
+});
+
+test("a merge cycle from two writers: exo check and exo entities print the warning", async () => {
+  const v = makeVault();
+  seedRegistry(v, [entityLine({ metric: "gym.set", kind: "exercise", name: "a" }), entityLine({ metric: "gym.set", kind: "exercise", name: "b" }), mergeLine({ from: "a", into: "b" })], "mac");
+  seedRegistry(v, [mergeLine({ from: "b", into: "a", src: "relay" }), mergeLine({ from: "ghost", into: "a", src: "relay" })], "relay");
+  const r = await v.exo(["check"]);
+  expect(r.code).toBe(0);
+  expect(r.stdout).toContain("merge-cycle");
+  expect(r.stdout).toContain('merges form a cycle ("a" -> "b" -> "a")');
+  expect(r.stdout).toContain("merge-undeclared");
+  const j = await v.exo(["check", "--json"]);
+  expect((j.json as { warnings: { code: string; file: string }[] }).warnings.filter((w) => w.code.startsWith("merge-")).map((w) => [w.code, w.file])).toEqual([
+    ["merge-cycle", "Metrics/registry/relay.jsonl"],
+    ["merge-undeclared", "Metrics/registry/relay.jsonl"],
+  ]);
+  const e = await v.exo(["entities", "--metric", "gym.set"]);
+  expect(e.stderr).toContain('merges form a cycle ("a" -> "b" -> "a")');
+  expect(e.stdout).toContain("| gym.set | exercise | b |  |  |  | a |");
+});
+
+test("exo query shows events of merged names under the canonical name", async () => {
+  const v = mergedVault();
+  seedEvents(v, [
+    ev({ metric: "gym.set", date: "2026-11-17", attrs: { exercise: "vertical pull", reps: 10, kg: 60 } }),
+    ev({ metric: "gym.set", date: "2026-11-18", attrs: { exercise: "pull vertical", reps: 8, kg: 70 } }),
+    ev({ metric: "gym.set", date: "2026-11-19", attrs: { exercise: "lat pulldown", reps: 6, kg: 75 } }),
+  ]);
+  const before = snapshot(v);
+  const r = await v.exo(["query", "select entity, json_extract(attrs, '$.exercise') as written, count(*) as sets from events group by 1, 2"]);
+  expect(r.stdout).toBe("| entity | written | sets |\n| --- | --- | --- |\n| lat pulldown | lat pulldown | 3 |\n");
   expect(snapshot(v)).toBe(before);
 });

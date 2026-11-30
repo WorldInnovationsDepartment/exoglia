@@ -5,7 +5,7 @@
 //   bun run scripts/make-fixtures.ts --demo <dir>   copy fixtures/vault into a fresh git repository at <dir>
 //
 // Regeneration builds a throwaway git vault in the system temp directory, writes the six metric
-// notes into it, drives the real CLI (`exo log`, `confirm`, `fix`, `undo`) with a fixed EXO_NOW per
+// notes into it, drives the real CLI (`exo log`, `fix`, `undo`) with a fixed EXO_NOW per
 // step and EXO_NO_SYNC=1, switching `exo.writer` between `mac` and `relay`, and copies the
 // resulting Metrics/ tree into fixtures/vault/. Every line in the fixtures was therefore written by
 // the tool. Ids differ between runs; nothing in the README shows them.
@@ -153,11 +153,11 @@ function build(): string {
       text: "read 25 min Thinking in Systems",
       dedupe: "tg:42:1001",
       tz,
-      events: [{ metric: "habit.read", value: 25, unit: "min", attrs: { book: "Thinking in Systems" }, suggest: { tags: ["nonfiction"] } }],
+      events: [{ metric: "habit.read", value: 25, unit: "min", attrs: { book: "Thinking in Systems" }, create: true, suggest: { tags: ["nonfiction"] } }],
     },
-    "pending",
+    "logged",
   );
-  // Gym session A: three new exercises, one of them bodyweight, declared through the confirm flow.
+  // Gym session A: three new exercises, one of them bodyweight, created by the batch's own hints.
   b.log(
     "mac",
     "2026-11-04T17:00:00.000Z",
@@ -165,17 +165,17 @@ function build(): string {
       text: "dumbbell bench press 16x56, 8x68; cable pull vertical 10x45, 10x45, 8x50; pull-ups 8, 6, 5",
       tz,
       events: [
-        { metric: "gym.set", attrs: { exercise: "dumbbell bench press", reps: 16, kg: 56 }, suggest: { tags: ["chest", "push"] } },
+        { metric: "gym.set", attrs: { exercise: "dumbbell bench press", reps: 16, kg: 56 }, create: true, suggest: { tags: ["chest", "push"] } },
         { metric: "gym.set", attrs: { exercise: "dumbbell bench press", reps: 8, kg: 68 } },
-        { metric: "gym.set", attrs: { exercise: "cable pull vertical", reps: 10, kg: 45 }, suggest: { tags: ["back", "pull"] } },
+        { metric: "gym.set", attrs: { exercise: "cable pull vertical", reps: 10, kg: 45 }, create: true, suggest: { tags: ["back", "pull"] } },
         { metric: "gym.set", attrs: { exercise: "cable pull vertical", reps: 10, kg: 45 } },
         { metric: "gym.set", attrs: { exercise: "cable pull vertical", reps: 8, kg: 50 } },
-        { metric: "gym.set", attrs: { exercise: "pull-up", reps: 8 }, suggest: { tags: ["back", "pull"] } },
+        { metric: "gym.set", attrs: { exercise: "pull-up", reps: 8 }, create: true, suggest: { tags: ["back", "pull"] } },
         { metric: "gym.set", attrs: { exercise: "pull-up", reps: 6 } },
         { metric: "gym.set", attrs: { exercise: "pull-up", reps: 5 } },
       ],
     },
-    "pending",
+    "logged",
   );
   b.log(
     "mac",
@@ -184,11 +184,11 @@ function build(): string {
       text: "lunch: soup 350 kcal; protein bar 220 kcal, 20 g protein",
       tz,
       events: [
-        { name: "food", value: 350, unit: "kcal", attrs: { item: "soup", meal: "lunch" }, suggest: { tags: ["soup"] } },
-        { metric: "food.meal", value: 220, unit: "kcal", attrs: { item: "protein bar", meal: "snack", protein_g: 20 }, suggest: { tags: ["snack"] } },
+        { name: "food", value: 350, unit: "kcal", attrs: { item: "soup", meal: "lunch" }, create: true, suggest: { tags: ["soup"] } },
+        { metric: "food.meal", value: 220, unit: "kcal", attrs: { item: "protein bar", meal: "snack", protein_g: 20 }, create: true, suggest: { tags: ["snack"] } },
       ],
     },
-    "pending",
+    "logged",
   );
   b.log("relay", "2026-11-06T06:50:00.000Z", { text: "weight 82.8", dedupe: "tg:42:1002", tz, events: [{ name: "weight", value: 82.8 }] }, "logged");
 
@@ -206,7 +206,7 @@ function build(): string {
 
   // Week 2026-W47 (Nov 16-22)
   b.log("mac", "2026-11-16T18:00:00.000Z", { text: "boxing 2 h", tz, events: [{ name: "boxing", value: 2, unit: "h" }] }, "logged");
-  // Gym session B: the Ukrainian name of an exercise is learned as an alias through the confirm flow.
+  // Gym session B: the Ukrainian name of an exercise is learned as an alias by the batch's hint.
   const sessionB = b.log(
     "relay",
     "2026-11-18T17:30:00.000Z",
@@ -223,7 +223,7 @@ function build(): string {
         { metric: "gym.set", attrs: { exercise: "pull-up", reps: 6 } },
       ],
     },
-    "pending",
+    "logged",
   );
   b.log("mac", "2026-11-19T18:00:00.000Z", { text: "boxing 60 min", tz, events: [{ name: "boxing", value: 60, unit: "min" }] }, "logged");
   // One corrected set: the last bench set was 10 x 62.5 kg, not 10 x 60 kg.

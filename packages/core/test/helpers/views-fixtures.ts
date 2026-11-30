@@ -66,6 +66,8 @@ export const entity = (m: string, name: string, extra: Partial<EntityDef> = {}):
   name,
   tags: [],
   aliases: [],
+  description: null,
+  facets: {},
   src: "mac",
   recorded_at: "2026-11-01T00:00:00.000Z",
   ...extra,

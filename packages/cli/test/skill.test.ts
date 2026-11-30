@@ -137,24 +137,45 @@ async function runSection(ctx: Ctx, section: string): Promise<void> {
 let seq = 0;
 const rid = () => `01KA${String(++seq).padStart(22, "0")}`;
 
+interface Seed {
+  name: string;
+  description?: string;
+  facets?: Record<string, string>;
+  aliases?: string[];
+}
+
 /** Declares entities in the registry (as a writer other than this clone's) and commits. */
-function seedEntities(v: TestVault, metric: string, kind: string, names: string[]): void {
+function seedEntities(v: TestVault, metric: string, kind: string, seeds: (string | Seed)[]): void {
   const file = "Metrics/registry/seed.jsonl";
-  const recs = names.map((name) =>
-    JSON.stringify({ kind: "entity", id: rid(), recorded_at: "2026-11-01T00:00:00.000Z", src: "seed", metric, entity_kind: kind, name, tags: [], aliases: [] }),
-  );
+  const recs = seeds.map((x) => {
+    const e = typeof x === "string" ? { name: x } : x;
+    return JSON.stringify({
+      kind: "entity", id: rid(), recorded_at: "2026-11-01T00:00:00.000Z", src: "seed", metric, entity_kind: kind,
+      name: e.name, ...(e.description ? { description: e.description } : {}), ...(e.facets ? { facets: e.facets } : {}), tags: [], aliases: e.aliases ?? [],
+    });
+  });
   v.write(file, `${v.exists(file) ? v.read(file) : ""}${recs.join("\n")}\n`);
   v.git(["add", "-A"]);
   v.git(["commit", "-q", "-m", `seed ${metric}`]);
 }
 
-const EXERCISES = ["dumbbell bench press", "vertical pull", "pull-up", "leg press", "biceps curl"];
+const EXERCISES: Seed[] = [
+  { name: "dumbbell bench press", description: "Bench press lying on a flat bench with two dumbbells", facets: { equipment: "dumbbell", muscle: "chest", movement: "push" }, aliases: ["dumbbell press"] },
+  { name: "chest press machine", description: "Seated chest press on a machine with a weight stack", facets: { equipment: "machine", muscle: "chest", movement: "push" } },
+  { name: "lat pulldown", description: "Seated pull of a bar down to the chest on a cable machine", facets: { equipment: "cable", muscle: "back", movement: "pull" } },
+  { name: "seated cable row", description: "Seated pull of a cable handle to the waist", facets: { equipment: "cable", muscle: "back", movement: "pull" } },
+  { name: "pull-up", description: "Hanging pull of the body up to a bar", facets: { equipment: "bodyweight", muscle: "back", movement: "pull" } },
+];
 
+/** The vault as the change leaves it: gym.set lists facets, food.meal has no entity. */
 function baseVault(): TestVault {
   const v = makeVault();
+  v.write("Metrics/gym.set.md", v.read("Metrics/gym.set.md").replace("entity: exercise\n", "entity: exercise\nfacets: [equipment, muscle, movement]\n"));
+  v.write("Metrics/food.meal.md", v.read("Metrics/food.meal.md").replace("entity: item\n", ""));
+  v.git(["add", "-A"]);
+  v.git(["commit", "-q", "-m", "notes"]);
   seedEntities(v, "gym.set", "exercise", EXERCISES);
   seedEntities(v, "habit.read", "book", ["thinking in systems"]);
-  seedEntities(v, "food.meal", "item", ["soup", "bread"]);
   return v;
 }
 
@@ -195,20 +216,45 @@ const SCENARIOS: Record<string, Scenario> = {
     async verify(v) {
       expect(await rows(v, GYM_SQL)).toEqual([
         { exercise: "dumbbell bench press", n: 2 },
-        { exercise: "leg press", n: 3 },
         { exercise: "pull-up", n: 2 },
-        { exercise: "vertical pull", n: 1 },
       ]);
       const kg = await rows(v, "select attrs->>'$.reps' as reps, attrs->>'$.kg' as kg from events where attrs->>'$.exercise' = 'dumbbell bench press' order by ts, id");
       expect(kg.map((r) => `${r.reps}x${r.kg}`).sort()).toEqual(["16x56", "8x68"]);
-      // "Next time these words resolve silently": the learned alias needs no same_as and no question.
+      expect(await rows(v, "select aliases from entities where name = 'dumbbell bench press'")).toEqual([{ aliases: expect.stringContaining("pressed dumbbells for chest") }]);
+      // "Next time these words resolve silently": the learned alias needs no hint and no question.
       const again = await v.exo(["--json", "log"], {
-        stdin: JSON.stringify({ text: "dumbbell press 10x60", events: [{ metric: "gym.set", attrs: { exercise: "dumbbell press", reps: 10, kg: 60 } }] }),
+        stdin: JSON.stringify({ text: "pressed dumbbells for chest 10x60", events: [{ metric: "gym.set", attrs: { exercise: "pressed dumbbells for chest", reps: 10, kg: 60 } }] }),
       });
       expect((again.json as { status: string }).status).toBe("logged");
     },
   },
   "2": {
+    async setup() {},
+    async verify(v) {
+      expect(await rows(v, "select attrs->>'$.exercise' as exercise, attrs->>'$.reps' as reps, attrs->>'$.kg' as kg from events")).toEqual([{ exercise: "barbell squat", reps: 10, kg: 60 }]);
+      expect(await rows(v, "select name, description, facets, aliases from entities where name = 'barbell squat'")).toEqual([
+        {
+          name: "barbell squat",
+          description: "Squat with a barbell on the shoulders",
+          facets: expect.stringContaining('"equipment":"barbell"'),
+          aliases: expect.stringContaining("barbell squats"),
+        },
+      ]);
+      const again = await v.exo(["--json", "log"], {
+        stdin: JSON.stringify({ text: "barbell squats 8x70", events: [{ metric: "gym.set", attrs: { exercise: "barbell squats", reps: 8, kg: 70 } }] }),
+      });
+      expect((again.json as { status: string }).status).toBe("logged");
+    },
+  },
+  "3": {
+    async setup() {},
+    async verify(v) {
+      expect(await rows(v, "select attrs->>'$.exercise' as exercise, attrs->>'$.reps' as reps, attrs->>'$.kg' as kg from events")).toEqual([
+        { exercise: "dumbbell bench press", reps: 16, kg: 56 },
+      ]);
+    },
+  },
+  "4": {
     async setup() {},
     async verify(v) {
       expect(await rows(v, "select metric, date, value from events order by metric, date, value")).toEqual([
@@ -219,17 +265,30 @@ const SCENARIOS: Record<string, Scenario> = {
       expect(await rows(v, "select dedupe_key from captures where dedupe_key is not null")).toEqual([{ dedupe_key: "tg:42:1004" }]);
     },
   },
-  "3": {
+  "5": {
     async setup() {},
     async verify(v) {
-      expect(await rows(v, "select metric, attrs->>'$.item' as item, attrs->>'$.book' as book, attrs->>'$.protein_g' as protein, value from events order by metric, value")).toEqual([
-        { metric: "food.meal", item: "bread", book: null, protein: 4, value: 80 },
-        { metric: "food.meal", item: "soup", book: null, protein: null, value: 350 },
-        { metric: "habit.read", item: null, book: "thinking in systems", protein: null, value: 30 },
+      expect(await rows(v, "select metric, attrs->>'$.description' as description, attrs->>'$.book' as book, attrs->>'$.protein_g' as protein, value from events order by metric, value")).toEqual([
+        { metric: "food.meal", description: "bread", book: null, protein: 4, value: 80 },
+        { metric: "food.meal", description: "soup", book: null, protein: null, value: 350 },
+        { metric: "habit.read", description: null, book: "thinking in systems", protein: null, value: 30 },
       ]);
+      // food has no vocabulary: nothing was created for it
+      expect(await rows(v, "select count(*) as n from entities where metric = 'food.meal'")).toEqual([{ n: 0 }]);
     },
   },
-  "4": {
+  "6": {
+    async setup() {},
+    async verify(v) {
+      expect(await rows(v, "select count(*) as n from events")).toEqual([{ n: 0 }]);
+      expect(v.git(["status", "--porcelain"]).trim()).toBe("");
+      const batch = SKILL.match(/exo log --dry-run <<'EOF'\n([\s\S]*?)\nEOF\n/)![1]!;
+      const real = await v.exo(["--json", "log"], { stdin: batch });
+      expect((real.json as { status: string }).status).toBe("logged");
+      expect(await rows(v, "select value, attrs->>'$.description' as description from events")).toEqual([{ value: 520, description: "rice with chicken" }]);
+    },
+  },
+  "7": {
     async setup() {},
     async verify(v) {
       expect(await rows(v, "select metric, value from events")).toEqual([{ metric: "sport.sparring", value: 40 }]);
@@ -237,20 +296,30 @@ const SCENARIOS: Record<string, Scenario> = {
       expect(v.exists("Metrics/sport.sparring.md")).toBe(true);
     },
   },
-  "5": {
-    async setup() {},
+  "8": {
+    async setup(v) {
+      await logged(v, { text: "pressed dumbbells 12x45", events: [{ metric: "gym.set", same_as: "dumbbell bench press", attrs: { exercise: "pressed dumbbells", reps: 12, kg: 45 } }] });
+    },
     async verify(v) {
-      expect(await rows(v, "select attrs->>'$.exercise' as exercise, attrs->>'$.reps' as reps, attrs->>'$.kg' as kg from events")).toEqual([
-        { exercise: "triceps curl", reps: 12, kg: 15 },
-      ]);
-      const names = (await rows(v, "select name from entities where metric = 'gym.set' order by name")).map((r) => r.name);
-      expect(names).toContain("triceps curl");
-      expect(names).toContain("biceps curl");
-      // the look-alike was created, not learned as an alias of the existing exercise
-      expect(await rows(v, "select name from entities where aliases like '%triceps%'")).toEqual([]);
+      expect(await rows(v, "select attrs->>'$.exercise' as exercise from events")).toEqual([{ exercise: "chest press machine" }]);
+      // the wrong alias is gone: the words are unresolved again
+      const r = await v.exo(["--json", "log"], { stdin: JSON.stringify({ text: "pressed dumbbells 10x40", events: [{ metric: "gym.set", attrs: { exercise: "pressed dumbbells", reps: 10, kg: 40 } }] }) });
+      expect((r.json as { status: string }).status).toBe("unresolved");
     },
   },
-  "6": {
+  "9": {
+    async setup(v) {
+      await logged(v, {
+        text: "pull horizontal 12x40",
+        events: [{ metric: "gym.set", create: true, suggest: { name: "cable row", description: "Row on a cable", facets: { equipment: "cable", muscle: "back", movement: "pull" } }, attrs: { exercise: "pull horizontal", reps: 12, kg: 40 } }],
+      });
+    },
+    async verify(v) {
+      expect(await rows(v, "select attrs->>'$.exercise' as exercise from events")).toEqual([{ exercise: "seated cable row" }]);
+      expect((await rows(v, "select name from entities where metric = 'gym.set'")).map((r) => r.name)).not.toContain("cable row");
+    },
+  },
+  "10": {
     async setup(v) {
       await logged(v, {
         text: "sparred 40 min",
@@ -261,7 +330,7 @@ const SCENARIOS: Record<string, Scenario> = {
       expect(await rows(v, "select count(*) as n from events")).toEqual([{ n: 0 }]);
       expect(await rows(v, "select text from captures where text like 'undo%'")).toEqual([{ text: "undo the last one" }]);
       // A redelivered request (same key) is success, says so, and changes nothing.
-      const undo = shBlocks.find((b) => b.section === "6" && b.body.startsWith("exo undo"))!;
+      const undo = shBlocks.find((b) => b.section === "10" && b.body.startsWith("exo undo"))!;
       expect(undo.body).toContain("--dedupe tg:42:1007");
       const before = await rows(v, "select count(*) as n from captures");
       const log = v.git(["log", "--oneline"]);
@@ -272,19 +341,19 @@ const SCENARIOS: Record<string, Scenario> = {
       expect(v.git(["log", "--oneline"])).toBe(log);
     },
   },
-  "7": {
+  "11": {
     async setup(v) {
       await logged(v, { text: "weighed 82.4 kg this morning", events: [{ metric: "body.weight", value: 82.4, unit: "kg", at: "2026-11-23" }] });
     },
     async verify(v, ctx) {
       expect(await rows(v, "select value from events where metric = 'body.weight'")).toEqual([{ value: 81.9 }]);
-      const fix = shBlocks.find((b) => b.section === "7" && b.body.startsWith("exo fix"))!;
+      const fix = shBlocks.find((b) => b.section === "11" && b.body.startsWith("exo fix"))!;
       expect(fix.body).toContain("--dedupe tg:42:1008");
       expect(await runScript(ctx, fix)).toContain("Already done:");
       expect(await rows(v, "select value from events where metric = 'body.weight'")).toEqual([{ value: 81.9 }]);
     },
   },
-  "8": {
+  "12": {
     async setup(v) {
       await logged(v, boxing(90, "2026-11-23"));
     },
@@ -345,7 +414,7 @@ const SCENARIOS: Record<string, Scenario> = {
       await logged(v, boxing(90, "2026-11-16"));
       await logged(v, { text: "press 10x40", events: [{ metric: "gym.set", attrs: { exercise: "dumbbell bench press", reps: 10, kg: 40 } }] });
       await logged(v, { text: "weight", events: [{ metric: "body.weight", value: 82.4, unit: "kg" }] });
-      await logged(v, { text: "soup", events: [{ metric: "food.meal", value: 350, unit: "kcal", attrs: { item: "soup" } }] });
+      await logged(v, { text: "soup", events: [{ metric: "food.meal", value: 350, unit: "kcal", attrs: { description: "soup" } }] });
     },
     async verify() {},
   },

@@ -201,35 +201,57 @@ describe("resolution and decisions", () => {
     const p = plan({ text: "x", events: [set("Dumbbell  Press", 16, 56)] }, state([entity("dumbbell bench press", ["dumbbell press"])]));
     expect(p.records[0]?.attrs.exercise).toBe("dumbbell bench press");
   });
-  test("an unknown exercise is proposed as an entity of gym.set, never as a metric", () => {
+  test("an unknown exercise is unresolved under gym.set (never a new metric), once for all its events", () => {
     const p = plan({ text: "x", events: [set("Cable  Fly", 12, 20), set("cable fly", 12, 20)] });
-    expect(p.outcome).toBe("pending");
-    expect(p.decisions).toEqual([
-      { kind: "create_entity", events: [1, 2], metric: "gym.set", entity_kind: "exercise", name: "cable fly", tags: [], aliases: [], from: "Cable  Fly" },
+    expect(p.outcome).toBe("unresolved");
+    expect(p.decisions).toEqual([]);
+    expect(p.records).toEqual([]);
+    expect(p.unresolved).toEqual([{ kind: "entity", events: [1, 2], name: "Cable  Fly", metric: "gym.set", entity_kind: "exercise", reason: "unknown", candidates: [] }]);
+  });
+  test("entity tags come from suggest when the exercise is created", () => {
+    const p = plan({ text: "x", events: [{ ...set("cable fly", 12, 20), create: true, suggest: { tags: ["chest"] } }] });
+    expect(p.outcome).toBe("logged");
+    expect(p.learned[0]).toMatchObject({ kind: "entity", name: "cable fly", tags: ["chest"] });
+  });
+  test("a close entity name is unresolved once for all events that use it; the close match comes first", () => {
+    const p = plan({ text: "x", events: [set("bech press", 10, 60), set("bech press", 8, 70)] }, state([entity("bench press"), entity("pull-up")]));
+    expect(p.outcome).toBe("unresolved");
+    expect(p.unresolved).toEqual([
+      {
+        kind: "entity",
+        events: [1, 2],
+        name: "bech press",
+        metric: "gym.set",
+        entity_kind: "exercise",
+        reason: "close",
+        candidates: [
+          expect.objectContaining({ name: "bench press", score: expect.any(Number) }),
+          { name: "pull-up", kind: "exercise", description: null, facets: {}, aliases: [] },
+        ],
+      },
     ]);
   });
-  test("entity tags come from suggest", () => {
-    const p = plan({ text: "x", events: [{ ...set("cable fly", 12, 20), suggest: { tags: ["chest"] } }] });
-    expect(p.decisions[0]).toMatchObject({ kind: "create_entity", tags: ["chest"] });
-  });
-  test("a close entity name asks once for all events that use it", () => {
-    const p = plan({ text: "x", events: [set("bech press", 10, 60), set("bech press", 8, 70)] }, state([entity("bench press")]));
-    expect(p.outcome).toBe("pending");
-    expect(p.decisions).toEqual([{ kind: "alias", events: [1, 2], reason: "close", alias: "bech press", metric: "gym.set", entity_kind: "exercise", name: "bench press" }]);
-  });
-  test("same_as turns an unknown entity into an alias question; an unknown same_as is an error", () => {
+  test("same_as for an unknown entity is applied at once (alias record in the same write); an unknown same_as is an error naming the closest", () => {
     const v = state([entity("dumbbell bench press")]);
     const p = plan({ text: "x", events: [{ ...set("dumbbell press", 16, 56), same_as: "dumbbell bench press" }] }, v);
-    expect(p.decisions).toEqual([
-      { kind: "alias", events: [1], reason: "same_as", alias: "dumbbell press", metric: "gym.set", entity_kind: "exercise", name: "dumbbell bench press" },
+    expect(p.outcome).toBe("logged");
+    expect(p.decisions).toEqual([]);
+    expect(p.learned).toEqual([{ kind: "alias", events: [1], alias: "dumbbell press", metric: "gym.set", entity_kind: "exercise", name: "dumbbell bench press" }]);
+    expect(p.records[0]?.attrs.exercise).toBe("dumbbell bench press");
+    expect(p.registryRecords).toEqual([
+      expect.objectContaining({ kind: "alias", alias: "dumbbell press", metric: "gym.set", entity_kind: "exercise", name: "dumbbell bench press", capture: p.capture?.id }),
     ]);
     const bad = plan({ text: "x", events: [{ ...set("dumbbell press", 16, 56), same_as: "dumbell press machine" }] }, v);
     expect(bad.outcome).toBe("error");
     expect(bad.errors[0]).toMatchObject({ event: 1, field: "same_as", code: "unknown-same-as" });
+    expect(bad.errors[0]?.message).toContain('closest: "dumbbell bench press"');
   });
-  test("same_as on an unknown metric name aliases the metric", () => {
+  test("same_as on an unknown metric name aliases the metric at once", () => {
     const p = plan({ text: "x", events: [{ name: "kickboxing", value: 60, same_as: "sport.boxing" }] });
-    expect(p.decisions).toEqual([{ kind: "alias", events: [1], reason: "same_as", alias: "kickboxing", metric: "sport.boxing" }]);
+    expect(p.outcome).toBe("logged");
+    expect(p.learned).toEqual([{ kind: "alias", events: [1], alias: "kickboxing", metric: "sport.boxing" }]);
+    expect(p.registryRecords).toEqual([expect.objectContaining({ kind: "alias", alias: "kickboxing", metric: "sport.boxing" })]);
+    expect(p.registryRecords[0]).not.toHaveProperty("entity_kind");
   });
   test("a new sport is a create_metric proposal (from name + suggest, or from a well-formed id)", () => {
     const p = plan({ text: "sparring 40 min", events: [{ name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring" } }] });
@@ -250,7 +272,7 @@ describe("resolution and decisions", () => {
     expect(p.outcome).toBe("error");
     expect(p.errors[0]?.message).toContain("suggest.metric");
   });
-  test("errors win over decisions", () => {
+  test("errors win over unresolved names and decisions", () => {
     const p = plan({ text: "x", events: [set("bech press", 10, 600)] }, state([entity("bench press")]));
     expect(p.outcome).toBe("error");
   });
@@ -298,7 +320,7 @@ describe("summary text", () => {
       "  90 min",
     ]);
   });
-  test("logged, dry-run and pending texts", () => {
+  test("logged, dry-run and pending texts (only a new metric asks)", () => {
     const ev = [{ metric: "sport.boxing", date: "2026-11-18", value: 90, attrs: {} }];
     expect(renderLoggedSummary({ capture: "C1", events: ev, metricOf: lookup, skipped: 0, syncLine: "Synced." })).toBe(
       "Logged 1 event · capture C1\nsport.boxing · 2026-11-18\n  90 min\nUndo: exo undo C1\nSynced.",
@@ -306,14 +328,14 @@ describe("summary text", () => {
     expect(renderLoggedSummary({ capture: null, events: ev, metricOf: lookup, skipped: 2 })).toBe(
       "Dry run: nothing was stored.\nWould log 1 event\nsport.boxing · 2026-11-18\n  90 min\nWould skip 2 events already logged.",
     );
-    const p = plan({ text: "x", events: [set("bech press", 10, 60), { name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring" } }] }, state([entity("bench press")]));
+    const p = plan({ text: "x", events: [{ ...set("bech press", 10, 60), same_as: "bench press" }, { name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring" } }] }, state([entity("bench press")]));
+    expect(p.outcome).toBe("pending");
     expect(renderPendingMessage("P1", p.decisions)).toBe(
       [
         "Nothing logged yet. Confirmation needed (proposal P1, valid 24 h):",
-        '1. "bech press" → did you mean "bench press"? (gym.set exercise)',
-        '2. Create metric sport.sparring: duration in min, sum, alias "sparring"',
+        '1. Create metric sport.sparring: duration in min, sum, alias "sparring"',
         "Ask the user once. If they agree: exo confirm P1",
-        "Otherwise resend the batch with corrections.",
+        'If they say it is an existing metric, resend the batch with "same_as": "<metric id>" on its events.',
       ].join("\n"),
     );
   });
@@ -331,40 +353,42 @@ test("Batch type accepts the README example", () => {
 
 describe("ambiguous names, create, metric id typos, rejected inputs", () => {
   const presses = () => state([entity("bench press", ["press"]), entity("overhead press", ["press"])]);
-  test("an ambiguous entity name is a question that names every candidate", () => {
+  test("an ambiguous entity name is unresolved with every candidate; same_as picks one and is learned", () => {
     const p = plan({ text: "x", events: [set("press", 5, 60)] }, presses());
-    expect(p.decisions).toEqual([
-      { kind: "alias", events: [1], reason: "close", alias: "press", metric: "gym.set", entity_kind: "exercise", name: "bench press", candidates: ["bench press", "overhead press"] },
-    ]);
-    expect(renderPendingMessage("P1", p.decisions).split("\n")[1]).toBe('1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "bench press"?');
+    expect(p.outcome).toBe("unresolved");
+    expect(p.unresolved[0]).toMatchObject({ kind: "entity", name: "press", reason: "ambiguous" });
+    expect(p.unresolved[0]!.candidates.map((c) => ("name" in c ? c.name : c.metric)).slice(0, 2)).toEqual(["bench press", "overhead press"]);
     const s = plan({ text: "x", events: [{ ...set("press", 5, 60), same_as: "overhead press" }] }, presses());
-    expect(renderPendingMessage("P1", s.decisions).split("\n")[1]).toBe('1. "press" matches both "bench press" and "overhead press" (gym.set exercise): did you mean "overhead press"?');
+    expect(s.outcome).toBe("logged");
+    expect(s.records[0]?.attrs.exercise).toBe("overhead press");
+    expect(s.learned[0]).toMatchObject({ kind: "alias", alias: "press", name: "overhead press", ambiguous: true });
   });
-  test("three candidates and metric candidates are worded the same way", () => {
-    const three = state([entity("bench press", ["press"]), entity("leg press", ["press"]), entity("overhead press", ["press"])]);
-    const p = plan({ text: "x", events: [set("press", 5, 60)] }, three);
-    expect(renderPendingMessage("P1", p.decisions).split("\n")[1]).toBe(
-      '1. "press" matches "bench press", "leg press" and "overhead press" (gym.set exercise): did you mean "bench press"?',
-    );
+  test("a metric name that matches two metrics is unresolved with metric candidates", () => {
     const notes = [...realNotes(), { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxing]\n---\n" }];
     const v: PlanVault = { ...state(), registry: buildRegistry({ notes, records: [] }), files: { notes } };
     const m = plan({ text: "x", events: [{ name: "boxing", value: 60 }] }, v);
-    expect(renderPendingMessage("P1", m.decisions).split("\n")[1]).toBe('1. "boxing" matches both sport.boxing and sport.kickboxing (metric): did you mean sport.boxing?');
+    expect(m.outcome).toBe("unresolved");
+    expect(m.unresolved[0]).toMatchObject({ kind: "metric", name: "boxing", reason: "ambiguous" });
+    expect(m.unresolved[0]!.candidates.slice(0, 2).map((c) => ("metric" in c ? c.metric : ""))).toEqual(["sport.boxing", "sport.kickboxing"]);
   });
-  test("create: true proposes a name close to an existing one instead of asking; it changes nothing for exact names", () => {
+  test("create: true creates a name close to an existing one at once; it changes nothing for exact names", () => {
     const v = state([entity("biceps curl")]);
     const ev = { metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10, kg: 20 } };
-    expect(plan({ text: "x", events: [ev] }, v).decisions[0]).toMatchObject({ kind: "alias", reason: "close", name: "biceps curl" });
-    expect(plan({ text: "x", events: [{ ...ev, create: true }] }, v).decisions).toEqual([
-      { kind: "create_entity", events: [1], metric: "gym.set", entity_kind: "exercise", name: "triceps curl", tags: [], aliases: [], from: "triceps curl" },
-    ]);
+    expect(plan({ text: "x", events: [ev] }, v).unresolved[0]).toMatchObject({ kind: "entity", reason: "close", candidates: [expect.objectContaining({ name: "biceps curl" })] });
+    const c = plan({ text: "x", events: [{ ...ev, create: true }] }, v);
+    expect(c.outcome).toBe("logged");
+    expect(c.learned).toEqual([{ kind: "entity", events: [1], metric: "gym.set", entity_kind: "exercise", name: "triceps curl", from: "triceps curl", tags: [], aliases: [] }]);
+    expect(c.registryRecords.map((r) => r.kind)).toEqual(["entity", "created"]);
+    expect(c.registryRecords[1]).toMatchObject({ what: "entity", name: "triceps curl", capture: c.capture?.id });
+    expect(c.registryRecords[1]).not.toHaveProperty("proposal");
     const exact = plan({ text: "x", events: [{ ...set("biceps curl", 10, 15), create: true }, { name: "boxing", value: 60, create: true }] }, v);
     expect(exact.outcome).toBe("logged");
+    expect(exact.learned).toEqual([]);
     expect(exact.records.map((r) => r.metric)).toEqual(["gym.set", "sport.boxing"]);
     const m = plan({ text: "x", events: [{ metric: "sport.rowing", value: 30, unit: "min", create: true }] });
     expect(m.decisions).toEqual([expect.objectContaining({ kind: "create_metric", metric: "sport.rowing" })]);
     const f = plan({ text: "x", events: [{ metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10 }, create: false }] }, v);
-    expect(f.decisions[0]).toMatchObject({ kind: "alias", reason: "close" });
+    expect(f.outcome).toBe("unresolved");
   });
   test("create must be a boolean and cannot go with same_as", () => {
     const errs = (e: Record<string, unknown>) => {
@@ -377,11 +401,15 @@ describe("ambiguous names, create, metric id typos, rejected inputs", () => {
     expect(errs({ create: false, same_as: "boxing" })).toEqual([]);
     expect(errs({ create: null })).toEqual([]);
   });
-  test("an undeclared metric id is resolved like a name: exact, close (a question), none (a proposal)", () => {
+  test("an undeclared metric id is resolved like a name: exact, close (unresolved), none (a proposal)", () => {
     const close = plan({ text: "x", events: [{ metric: "sport.boxin", value: 90, unit: "min" }] });
-    expect(close.decisions).toEqual([{ kind: "alias", events: [1], reason: "close", alias: "sport.boxin", metric: "sport.boxing" }]);
-    expect(close.events[0]).toMatchObject({ metric: "sport.boxing", value: 90 });
-    expect(plan({ text: "x", events: [{ metric: "food.meals", value: 350 }] }).decisions[0]).toMatchObject({ kind: "alias", metric: "food.meal" });
+    expect(close.outcome).toBe("unresolved");
+    expect(close.unresolved[0]).toMatchObject({ kind: "metric", events: [1], name: "sport.boxin", reason: "close" });
+    expect(close.unresolved[0]!.candidates[0]).toMatchObject({ metric: "sport.boxing" });
+    expect(plan({ text: "x", events: [{ metric: "food.meals", value: 350 }] }).unresolved[0]!.candidates[0]).toMatchObject({ metric: "food.meal" });
+    const hinted = plan({ text: "x", events: [{ metric: "sport.boxin", value: 90, unit: "min", same_as: "sport.boxing" }] });
+    expect(hinted.outcome).toBe("logged");
+    expect(hinted.records[0]).toMatchObject({ metric: "sport.boxing", value: 90 });
     expect(plan({ text: "x", events: [{ metric: "sport.sparring", value: 40, unit: "min" }] }).decisions[0]).toMatchObject({ kind: "create_metric", metric: "sport.sparring" });
     expect(plan({ text: "x", events: [{ metric: "sport.boxin", value: 90, create: true }] }).decisions[0]).toMatchObject({ kind: "create_metric", metric: "sport.boxin" });
   });

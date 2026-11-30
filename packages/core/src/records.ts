@@ -13,6 +13,8 @@ import type {
   EntityRecord,
   EventRecord,
   FileKind,
+  MergeRecord,
+  MergeRemovedRecord,
   LogKind,
   LogRecord,
   Problem,
@@ -26,7 +28,7 @@ export const WRITER_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const METRIC_ID_RE = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9_-]*)+$/;
 
 export const LOG_KINDS: readonly LogKind[] = ["event", "capture", "supersede", "delete"];
-export const REGISTRY_KINDS: readonly RegistryKind[] = ["entity", "alias", "alias-removed", "created"];
+export const REGISTRY_KINDS: readonly RegistryKind[] = ["entity", "alias", "alias-removed", "created", "merge", "merge-removed"];
 
 /**
  * Field order used by the serializer, per kind. Events and captures follow the README examples
@@ -38,10 +40,12 @@ export const FIELD_ORDER: Readonly<Record<LogKind | RegistryKind, readonly strin
   capture: ["kind", "id", "recorded_at", "src", "text", "dedupe_key"],
   supersede: ["kind", "id", "recorded_at", "src", "target", "event", "capture"],
   delete: ["kind", "id", "recorded_at", "src", "target", "capture"],
-  entity: ["kind", "id", "recorded_at", "src", "metric", "entity_kind", "name", "tags", "aliases", "capture"],
+  entity: ["kind", "id", "recorded_at", "src", "metric", "entity_kind", "name", "description", "facets", "tags", "aliases", "replaces", "capture"],
   alias: ["kind", "id", "recorded_at", "src", "alias", "metric", "entity_kind", "name", "capture"],
   "alias-removed": ["kind", "id", "recorded_at", "src", "alias", "metric", "entity_kind", "name", "capture"],
   created: ["kind", "id", "recorded_at", "src", "what", "metric", "proposal", "capture", "entity_kind", "name"],
+  merge: ["kind", "id", "recorded_at", "src", "metric", "entity_kind", "from", "into", "capture"],
+  "merge-removed": ["kind", "id", "recorded_at", "src", "metric", "entity_kind", "from", "into", "capture"],
 };
 
 export function isWriterId(s: unknown): s is string {
@@ -325,8 +329,40 @@ export function validateEntity(obj: unknown): Result<EntityRecord> {
   f.string("name", true);
   f.stringArray("tags", true);
   f.stringArray("aliases", true);
+  f.string("description", false, false);
+  const facets = f.object("facets", false);
+  if (facets !== undefined)
+    for (const [k, v] of Object.entries(facets)) {
+      if (!FACET_NAME_RE.test(k)) f.add("bad-field", `facets.${k}`, `a facet name must match ${FACET_NAME_RE.source}`);
+      else if (typeof v !== "string") f.add("bad-type", `facets.${k}`, `a facet has one value, a string; got ${describe(v)}`);
+      else if (v.trim() === "") f.add("bad-value", `facets.${k}`, "must not be empty");
+    }
+  f.ulid("replaces", false);
   f.ulid("capture", false);
   return f.result<EntityRecord>();
+}
+
+/** A facet name: the same shape as an attribute key (`equipment`, `muscle`). */
+export const FACET_NAME_RE = /^[a-z][a-z0-9_]*$/;
+
+function checkMerge(obj: Obj, kind: "merge" | "merge-removed"): Fields {
+  const f = registryBase(obj, kind);
+  f.metric("metric", true);
+  f.string("entity_kind", true);
+  f.string("from", true);
+  f.string("into", kind === "merge");
+  f.ulid("capture", false);
+  return f;
+}
+
+export function validateMerge(obj: unknown): Result<MergeRecord> {
+  if (!isPlainObject(obj)) return notObject("merge", obj);
+  return checkMerge(obj, "merge").result<MergeRecord>();
+}
+
+export function validateMergeRemoved(obj: unknown): Result<MergeRemovedRecord> {
+  if (!isPlainObject(obj)) return notObject("merge-removed", obj);
+  return checkMerge(obj, "merge-removed").result<MergeRemovedRecord>();
 }
 
 function checkAlias(obj: Obj, kind: "alias" | "alias-removed"): Fields {
@@ -355,7 +391,9 @@ export function validateCreated(obj: unknown): Result<CreatedRecord> {
   if (what !== undefined && what !== "metric" && what !== "entity")
     f.add("bad-field", "what", `expected "metric" or "entity", got ${describe(what)}`);
   f.metric("metric", true);
-  f.ulid("proposal", true);
+  // A new metric is confirmed through a proposal; a new entity is created by the batch's own hint
+  // and names only the capture that created it.
+  f.ulid("proposal", what !== "entity");
   f.ulid("capture", true);
   f.entityTarget();
   return f.result<CreatedRecord>();
@@ -376,6 +414,8 @@ const REGISTRY_VALIDATORS: Record<RegistryKind, (o: unknown) => Result<RegistryR
   alias: validateAlias,
   "alias-removed": validateAliasRemoved,
   created: validateCreated,
+  merge: validateMerge,
+  "merge-removed": validateMergeRemoved,
 };
 
 function dispatch<K extends string, T>(
@@ -416,7 +456,7 @@ export function validateLogRecord(obj: unknown): Result<LogRecord> {
   return dispatch(obj, LOG_VALIDATORS, "events");
 }
 
-/** Validates a record from a registry file (`entity`, `alias`, `alias-removed`, `created`). */
+/** Validates a record from a registry file (`entity`, `alias`, `alias-removed`, `created`, `merge`, `merge-removed`). */
 export function validateRegistryRecord(obj: unknown): Result<RegistryRecord> {
   return dispatch(obj, REGISTRY_VALIDATORS, "registry");
 }
@@ -498,6 +538,69 @@ export type DeleteInput = { id: string; recorded_at: string; src: string; target
 
 export function buildDelete(input: DeleteInput): Result<DeleteRecord> {
   return validateDelete(stripUndefined({ kind: "delete", ...input }));
+}
+
+export type EntityInput = {
+  id: string;
+  recorded_at: string;
+  src: string;
+  metric: string;
+  entity_kind: string;
+  name: string;
+  aliases?: string[];
+  description?: string;
+  facets?: Record<string, string>;
+  /** Defaults to the facet values, so a reader that predates facets still sees sensible tags. */
+  tags?: string[];
+  /** Id of the declaration in effect that this one redeclares. */
+  replaces?: string;
+  capture?: string;
+};
+
+/** Creates an entity declaration. `facets` and `description` are left out when empty. */
+export function buildEntity(input: EntityInput): Result<EntityRecord> {
+  const facets = input.facets && Object.keys(input.facets).length > 0 ? input.facets : undefined;
+  const description = input.description !== undefined && input.description.trim() !== "" ? input.description : undefined;
+  return validateEntity(
+    stripUndefined({
+      kind: "entity",
+      id: input.id,
+      recorded_at: input.recorded_at,
+      src: input.src,
+      metric: input.metric,
+      entity_kind: input.entity_kind,
+      name: input.name,
+      description,
+      facets,
+      tags: input.tags ?? (facets ? Object.values(facets) : []),
+      aliases: input.aliases ?? [],
+      replaces: input.replaces,
+      capture: input.capture,
+    }),
+  );
+}
+
+export type MergeInput = {
+  id: string;
+  recorded_at: string;
+  src: string;
+  metric: string;
+  entity_kind: string;
+  from: string;
+  into: string;
+  capture?: string;
+};
+
+/** Creates a `merge` record: entity `from` now is entity `into`. */
+export function buildMerge(input: MergeInput): Result<MergeRecord> {
+  return validateMerge(stripUndefined({ kind: "merge", ...input }));
+}
+
+export type MergeRemovedInput = Omit<MergeInput, "into"> & { into?: string };
+
+/** Creates a `merge-removed` record that withdraws the merge of `from`. */
+export function buildMergeRemoved(input: MergeRemovedInput): Result<MergeRemovedRecord> {
+  return validateMergeRemoved(stripUndefined({ kind: "merge-removed", ...input }));
 }
 
 function stripUndefined(o: Obj): Obj {

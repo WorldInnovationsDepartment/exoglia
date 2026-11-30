@@ -1,10 +1,12 @@
 // `exo undo` end to end: the real CLI as a child process against a throwaway vault.
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cleanupTemps } from "./helpers/repo.ts";
 import { makeVault, type TestVault } from "./helpers/vault.ts";
+
+setDefaultTimeout(60_000);
 
 afterAll(cleanupTemps);
 
@@ -185,9 +187,8 @@ describe("exo undo", () => {
   test("undo of a capture that taught an alias: alias-removed appended and the name asks again", async () => {
     const v = makeVault();
     seedEntities(v, ["bench press"]);
-    const pending = await log(v, { text: "bech press 10x60", events: [set("bech press", 10, 60)] });
-    const proposal = /proposal (\w{26})/.exec(pending.stdout)![1]!;
-    expect((await v.exo(["confirm", proposal])).code).toBe(0);
+    // The batch's hint teaches the alias in the same write (no confirmation).
+    expect((await log(v, { text: "bech press 10x60", events: [{ ...set("bech press", 10, 60), same_as: "bench press" }] })).code).toBe(0);
     const cap = v.lines(EVENTS)[0]!.id as string;
     const alias = v.lines(REGISTRY)[0]!;
     expect(alias.kind).toBe("alias");
@@ -208,15 +209,14 @@ describe("exo undo", () => {
     });
     expect(String(v.lines(REGISTRY)[1]!.id) > String(alias.id)).toBe(true);
     const again = await log(v, { text: "bech press 6x80", events: [set("bech press", 6, 80)] });
-    expect(again.stdout).toContain('"bech press" → did you mean "bench press"?');
+    expect(again.stdout).toContain('1. exercise "bech press" (gym.set, event 1): no exact match, similar names exist. Candidates:');
     await check(v);
   });
 
   test("--text writes a capture with the verbatim text and every delete references it", async () => {
     const v = makeVault();
     seedEntities(v, ["bench press"]);
-    const pending = await log(v, { text: "bech press 10x60; boxing 30", events: [set("bech press", 10, 60), boxing(30)] });
-    await v.exo(["confirm", /proposal (\w{26})/.exec(pending.stdout)![1]!]);
+    await log(v, { text: "bech press 10x60; boxing 30", events: [{ ...set("bech press", 10, 60), same_as: "bench press" }, boxing(30)] });
     const cap = v.lines(EVENTS)[0]!.id as string;
     const text = "  undo that,  please\n«ok»  ";
     const r = await v.exo(["undo", cap, "--text", text]);
@@ -261,8 +261,7 @@ describe("exo undo", () => {
   test("--json shape", async () => {
     const v = makeVault();
     seedEntities(v, ["bench press"]);
-    const pending = await log(v, { text: "bech press 10x60", events: [set("bech press", 10, 60)] });
-    await v.exo(["confirm", /proposal (\w{26})/.exec(pending.stdout)![1]!]);
+    await log(v, { text: "bech press 10x60", events: [{ ...set("bech press", 10, 60), same_as: "bench press" }] });
     const cap = v.lines(EVENTS)[0]!.id as string;
     const evId = v.lines(EVENTS)[1]!.id as string;
     const r = await v.exo(["undo", "last", "--json"]);

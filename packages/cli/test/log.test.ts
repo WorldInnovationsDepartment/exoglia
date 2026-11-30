@@ -154,7 +154,7 @@ describe("exo log: validation (nothing written)", () => {
     expect(snapshot(v)).toEqual(before);
   });
 
-  test("no flag or batch field can create a metric or entity directly", async () => {
+  test("no flag or batch field can create a metric directly (a new metric is always confirmed)", async () => {
     const v = makeVault();
     const before = snapshot(v);
     expect((await log(v, { text: "x", events: [{ metric: "sport.sparring", value: 40 }] }, ["--create"])).code).toBe(1);
@@ -169,7 +169,7 @@ describe("exo log: validation (nothing written)", () => {
       expect(r.code).toBe(1);
       expect(r.stderr).toContain("event 1: unknown field");
     }
-    // The event field `create` only turns a question into a creation PROPOSAL, still to be confirmed.
+    // For a metric, the event field `create` only makes a creation PROPOSAL, still to be confirmed.
     const c = await log(v, { text: "x", events: [{ metric: "sport.sparring", value: 40, unit: "min", create: true }] }, ["--dry-run"]);
     expect(c.code).toBe(0);
     expect(c.stdout).toStartWith("Dry run: nothing was stored and nothing was parked.\nConfirmation would be needed:\n1. Create metric sport.sparring");
@@ -362,10 +362,13 @@ describe("exo log: writes", () => {
       capture: lines[0]?.id,
       events: lines.slice(1).map((l) => ({ id: l.id, metric: l.metric, date: l.date, ts: l.ts, ...(l.value === undefined ? {} : { value: l.value }), attrs: l.attrs })),
       skipped_duplicates: 0,
+      learned: [],
+      created: [],
+      forgotten: [],
       summary: expect.stringContaining("Undo: exo undo "),
       sync: { pushed: false, reason: "no-sync", detail: expect.any(String) },
     });
-    expect(Object.keys(o)).toEqual(["status", "capture", "events", "skipped_duplicates", "summary", "sync"]);
+    expect(Object.keys(o)).toEqual(["status", "capture", "events", "skipped_duplicates", "learned", "created", "forgotten", "summary", "sync"]);
   });
 });
 
@@ -397,7 +400,7 @@ describe("exo log --dry-run", () => {
       [null, "gym.set"],
       [null, "sport.boxing"],
     ]);
-    expect(Object.keys(o)).toEqual(["status", "capture", "events", "skipped_duplicates", "summary"]);
+    expect(Object.keys(o)).toEqual(["status", "capture", "events", "skipped_duplicates", "learned", "created", "forgotten", "summary"]);
     expect(snapshot(v)).toEqual(before);
   });
 
@@ -430,13 +433,13 @@ describe("exo log --dry-run", () => {
 });
 
 describe("exo log: pending", () => {
-  test("pending text and --json; exo log never writes registry records or notes", async () => {
+  test("pending text and --json (only a new metric asks); a parked batch writes no registry record or note", async () => {
     const v = makeVault();
     seedEntities(v, [{ name: "bench press" }]);
     const before = snapshot(v);
     const b = {
       text: "bech press 10x60, sparring 40 min",
-      events: [set("bech press", 10, 60), { name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring" } }],
+      events: [{ ...set("bech press", 10, 60), same_as: "bench press" }, { name: "sparring", value: 40, unit: "min", suggest: { metric: "sport.sparring" } }],
     };
     const r = await log(v, b);
     expect(r.code).toBe(0);
@@ -444,10 +447,9 @@ describe("exo log: pending", () => {
     expect(r.stdout).toBe(
       [
         `Nothing logged yet. Confirmation needed (proposal ${id}, valid 24 h):`,
-        '1. "bech press" → did you mean "bench press"? (gym.set exercise)',
-        '2. Create metric sport.sparring: duration in min, sum, alias "sparring"',
+        '1. Create metric sport.sparring: duration in min, sum, alias "sparring"',
         `Ask the user once. If they agree: exo confirm ${id}`,
-        "Otherwise resend the batch with corrections.",
+        'If they say it is an existing metric, resend the batch with "same_as": "<metric id>" on its events.',
         "",
       ].join("\n"),
     );
@@ -471,10 +473,7 @@ describe("exo log: pending", () => {
       status: "pending",
       proposal: expect.stringMatching(/^[0-9A-Z]{26}$/),
       expires_at: "2026-11-24T10:00:00.000Z",
-      decisions: [
-        { kind: "alias", events: [1], reason: "close", alias: "bech press", metric: "gym.set", entity_kind: "exercise", name: "bench press", question: '"bech press" → did you mean "bench press"? (gym.set exercise)' },
-        { kind: "create_metric", events: [2], metric: "sport.sparring", name: "sparring" },
-      ],
+      decisions: [{ kind: "create_metric", events: [2], metric: "sport.sparring", name: "sparring", question: 'Create metric sport.sparring: duration in min, sum, alias "sparring"' }],
       message: expect.stringContaining("Nothing logged yet."),
     });
   });

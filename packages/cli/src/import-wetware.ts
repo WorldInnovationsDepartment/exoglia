@@ -615,7 +615,10 @@ export function planImport(input: PlanInput): ImportResult<ImportPlan> {
     const decl = { metric: SET_METRIC, entity_kind: entityKind, name, tags: [...ex.tags] };
     if (declared.has(fold(name))) continue; // two exercises with one canonical name: declared once
     declared.add(fold(name));
-    if (registry.hasEntityDeclaration(decl)) {
+    // An entity that is already declared is never declared again: a later declaration (facets,
+    // a description, set with exo entity set) would lose to a newer import record, and a merge or
+    // alias keyed by the name keeps working either way.
+    if (registry.hasEntityDeclaration(decl) || registry.entity(SET_METRIC, entityKind, name) !== undefined || registry.canonicalEntity(SET_METRIC, name, entityKind) !== undefined) {
       report.entities.already_declared.push(name);
       continue;
     }

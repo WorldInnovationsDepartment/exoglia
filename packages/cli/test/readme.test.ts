@@ -28,7 +28,7 @@ const DEMO_PATH = "/tmp/exo-demo";
 const ULID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/g;
 
 /** The commands every one of which must have at least one tested example. */
-const COMMANDS = ["log", "confirm", "undo", "fix", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities", "panel", "panels fill"];
+const COMMANDS = ["log", "confirm", "undo", "fix", "alias", "entity", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities", "panel", "panels fill"];
 
 // --- engine begin -------------------------------------------------------------------------------
 

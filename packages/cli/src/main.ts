@@ -23,12 +23,14 @@ export interface CommandModule {
 }
 export type CommandLoader = () => Promise<CommandModule>;
 
-/** Command name -> lazy module. `hooks`, `import` and `panels` receive their subcommand in argv. */
+/** Command name -> lazy module. `hooks`, `import`, `panels`, `alias` and `entity` receive their subcommand in argv. */
 export const COMMANDS: Record<string, CommandLoader> = {
   log: () => import("./commands/log.ts"),
   confirm: () => import("./commands/confirm.ts"),
   undo: () => import("./commands/undo.ts"),
   fix: () => import("./commands/fix.ts"),
+  alias: () => import("./commands/alias.ts"),
+  entity: () => import("./commands/entity.ts"),
   query: () => import("./commands/query.ts"),
   status: () => import("./commands/status.ts"),
   check: () => import("./commands/check.ts"),
@@ -48,7 +50,16 @@ Commands:
   log [--dry-run] [--no-sync]                     log one JSON batch from stdin
   confirm <proposal-id> [--no-sync]               apply a parked batch
   undo <capture-id|last> [--text "..." [--dedupe <key>]] [--no-sync]
+  undo --event <event-id>... [--text "..." [--dedupe <key>]] [--no-sync]
+                                                  delete single events
   fix <event-id> key=value... [--text "..." [--dedupe <key>]] [--no-sync]
+                                                  correct one event (key= removes an attribute)
+  alias add <metric> "<alias>" "<entity or metric>" [--text "..."] [--no-sync]
+  alias rm <metric> "<alias>" ["<entity or metric>"] [--text "..."] [--no-sync]
+  entity merge <metric> "<from>" "<into>" [--text "..."] [--no-sync]
+  entity unmerge <metric> "<from>" [--text "..."] [--no-sync]
+  entity rename <metric> "<old>" "<new>" [--text "..."] [--no-sync]
+  entity set <metric> "<name>" [description="..."] [<facet>=<value>...] [--text "..."] [--no-sync]
   query "<sql>" [--limit N] [--timeout <seconds>] read-only SQL over the resolved views
   status [--period week|month]                    progress against goals
   check [--staged] [--strict]                     validate event and registry files

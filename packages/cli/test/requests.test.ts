@@ -49,12 +49,14 @@ describe("the same sentence dictated again is a new entry", () => {
     expect((await v.exo(["confirm", p1])).code).toBe(1);
   });
 
-  test("audit reproduction 2: the exercise created through another message, then the declined sentence again: logged now", async () => {
+  test("audit reproduction 2: the exercise created through another message, then the unresolved sentence again: logged now", async () => {
     const v = makeVault();
-    const p1 = proposalOf((await log(v, ZERCHER, at("2026-11-22T19:00:00Z"))).stdout);
-    expect(p1).not.toBe("");
-    const q = proposalOf((await log(v, { text: "zercher 3x50", events: [{ metric: "gym.set", attrs: { exercise: "zercher", reps: 3, kg: 50 } }] }, at("2026-11-23T07:00:00Z"))).stdout);
-    expect((await v.exo(["confirm", q], { env: at("2026-11-23T07:00:30Z") })).code).toBe(0);
+    // An unknown exercise is returned as unresolved; nothing is parked.
+    const first = await log(v, ZERCHER, at("2026-11-22T19:00:00Z"));
+    expect(first.stdout).toStartWith("Nothing logged: 1 name does not resolve.");
+    expect(live(v)).toEqual([]);
+    const q = await log(v, { text: "zercher 3x50", events: [{ metric: "gym.set", attrs: { exercise: "zercher", reps: 3, kg: 50 }, create: true }] }, at("2026-11-23T07:00:00Z"));
+    expect(q.code).toBe(0);
     const r = await log(v, ZERCHER, at("2026-11-23T08:30:00Z"));
     expect(r.code).toBe(0);
     expect(r.stdout).toStartWith("Logged 1 event");
@@ -181,12 +183,12 @@ describe("a new name that mixes alphabets inside one word", () => {
     const bad = await log(v, { text: "x", events: [{ metric: "gym.set", attrs: { exercise: "tricеps curl", reps: 10 }, create: true }] });
     expect(bad.code).toBe(1);
     expect(bad.stderr).toContain(
-      'cannot propose a new exercise "tricеps curl" under gym.set: the word "tricеps" in "tricеps curl" mixes Latin with Cyrillic or Greek letters (the letter "е" is Cyrillic); retype the word in one alphabet',
+      'cannot create exercise "tricеps curl" under gym.set: the word "tricеps" in "tricеps curl" mixes Latin with Cyrillic or Greek letters (the letter "е" is Cyrillic); retype the word in one alphabet',
     );
-    const j = await v.exo(["--json", "log"], { stdin: JSON.stringify({ text: "x", events: [{ metric: "gym.set", attrs: { exercise: "tricеps curl", reps: 10 } }] }) });
+    const j = await v.exo(["--json", "log"], { stdin: JSON.stringify({ text: "x", events: [{ metric: "gym.set", attrs: { exercise: "tricеps curl", reps: 10 }, create: true }] }) });
     expect((j.json as { errors: { code: string }[] }).errors[0]?.code).toBe("mixed-script-name");
     const good = await log(v, { text: "x", events: [{ metric: "gym.set", attrs: { exercise: "triceps curl", reps: 10 }, create: true }] });
-    expect(good.stdout).toContain('Create exercise "triceps curl" under gym.set');
+    expect(good.stdout).toContain('Created exercise "triceps curl" under gym.set');
   });
 
   for (const name of ["cable pull vertical", "dumbbell press", "press dumbbell", "21s curl", "pull-up 2"]) {
@@ -194,7 +196,7 @@ describe("a new name that mixes alphabets inside one word", () => {
       const v = makeVault();
       const r = await log(v, { text: "x", events: [{ metric: "gym.set", attrs: { exercise: name, reps: 10 }, create: true }] });
       expect(r.code).toBe(0);
-      expect(r.stdout).toContain("Create exercise");
+      expect(r.stdout).toContain("Created exercise");
     });
   }
 
