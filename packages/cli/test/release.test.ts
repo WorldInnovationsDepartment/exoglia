@@ -79,6 +79,19 @@ describe("release into a temp vault", () => {
     expect(files(join(placed.vault, "Metrics", "tools"))).toEqual(["exo.js"]);
   });
 
+  test("every skill folder of skills/ is copied, identical, to both places", () => {
+    const skills = readdirSync(join(ROOT, "skills"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+    expect(skills).toEqual(expect.arrayContaining(["d", "metrics", "plan", "plan-month", "plan-quarter", "plan-week", "plan-year", "w"]));
+    for (const skill of skills) {
+      const src = join(ROOT, "skills", skill);
+      for (const base of [".claude", ".agents"]) {
+        const dest = join(placed.vault, base, "skills", skill);
+        expect(files(dest)).toEqual(files(src));
+        for (const f of files(src)) expect(Buffer.compare(readFileSync(join(dest, f)), readFileSync(join(src, f)))).toBe(0);
+      }
+    }
+  });
+
   test("the released file is a single file with a shebang and no unresolved imports", () => {
     const text = readFileSync(join(placed.vault, "Metrics", "tools", "exo.js"), "utf8");
     expect(text.startsWith("#!/usr/bin/env bun\n")).toBe(true);

@@ -14,18 +14,23 @@ const ROOT = resolve(import.meta.dir, "..");
 const CLI = join(ROOT, "packages", "cli");
 const DIST = join(ROOT, "dist");
 const BUNDLE = join(DIST, "exo.js");
-const SKILL_SRC = join(ROOT, "skills", "metrics");
+/** The skills shipped beside the tool, every folder of skills/ with a SKILL.md: copied to the vault together with exo.js. */
+const SKILLS = readdirSync(join(ROOT, "skills"), { withFileTypes: true })
+  .filter((e) => e.isDirectory() && existsSync(join(ROOT, "skills", e.name, "SKILL.md")))
+  .map((e) => e.name)
+  .sort();
 
 const USAGE = `Usage: bun run release [options]
 
 Bundles the CLI into dist/exo.js (sql.js wasm inlined), smoke-tests it, and copies it to
-<vault>/Metrics/tools/exo.js and the skill folder skills/metrics/ to the vault's .claude/skills/ and .agents/skills/.
-Hive gets the skill from this repository as a git submodule, not from a copy.
+<vault>/Metrics/tools/exo.js and every skill folder of skills/ (metrics, plan, plan-week, plan-month,
+plan-quarter, plan-year, d, w) to the vault's .claude/skills/ and .agents/skills/, in the same step.
+Hive gets the skills from this repository as a git submodule, not from a copy.
 
 Options:
   --vault <path>   vault root (env EXO_VAULT; default ~/knowledge_base); must contain Metrics/
   --no-vault       build and smoke-test only; copy nothing
-  --no-skill       do not copy the skill folder
+  --no-skill       do not copy the skill folders
   --dry-run        build and smoke-test, print what would be copied, write only under dist/
   --help, -h       this text`;
 
@@ -184,13 +189,12 @@ async function main(): Promise<void> {
     if (copying) atomicWrite(dest, BUNDLE);
     written.push(`${verb} ${dest}`);
     if (!opts.noSkill) {
-      const targets = [
-        join(opts.vault, ".claude", "skills", "metrics"),
-        join(opts.vault, ".agents", "skills", "metrics"),
-      ];
-      for (const t of targets) {
-        if (copying) syncDir(SKILL_SRC, t);
-        written.push(`${verb} ${t}/ (${listFiles(SKILL_SRC).length} files)`);
+      for (const skill of SKILLS) {
+        const src = join(ROOT, "skills", skill);
+        for (const t of [join(opts.vault, ".claude", "skills", skill), join(opts.vault, ".agents", "skills", skill)]) {
+          if (copying) syncDir(src, t);
+          written.push(`${verb} ${t}/ (${listFiles(src).length} files)`);
+        }
       }
     }
   }
