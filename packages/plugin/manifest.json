@@ -3,7 +3,7 @@
   "name": "Exo dashboards",
   "version": "0.1.0",
   "minAppVersion": "1.4.0",
-  "description": "Renders exo code blocks as read-only dashboard panels over the Metrics event log.",
+  "description": "Read-only dashboard panels over the Metrics event log, and the Map of the life plan, which checks, adds and pulls tasks into the week.",
   "author": "exoglia",
   "isDesktopOnly": false
 }

@@ -83,7 +83,7 @@ describe("bundle", () => {
     expect(buildInfo.bytes).toBeLessThan(2.5 * 1024 * 1024);
     const hx = start(makeVault());
     try {
-      expect(hx.requires).toEqual(["obsidian"]);
+      expect([...new Set(hx.requires)]).toEqual(["obsidian"]);
     } finally {
       hx.restore();
     }
@@ -120,7 +120,7 @@ describe("headless plugin", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(hx.plugin.debug.engineInits()).toBe(0);
     expect(hx.plugin.debug.engine.started).toBe(false);
-    expect(hx.adapterLog).toEqual({ list: 0, stat: 0, read: 0 });
+    expect(hx.adapterLog).toEqual({ list: 0, stat: 0, read: 0, paths: [] });
     expect(hx.intervals.size).toBe(0); // no panel, no poll
     note.close();
   });

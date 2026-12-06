@@ -23,7 +23,7 @@ export interface CommandModule {
 }
 export type CommandLoader = () => Promise<CommandModule>;
 
-/** Command name -> lazy module. `hooks`, `import`, `panels`, `alias` and `entity` receive their subcommand in argv. */
+/** Command name -> lazy module. `hooks`, `import`, `panels`, `alias`, `entity`, `plan`, `task` and `week` receive their subcommand in argv. */
 export const COMMANDS: Record<string, CommandLoader> = {
   log: () => import("./commands/log.ts"),
   confirm: () => import("./commands/confirm.ts"),
@@ -40,9 +40,14 @@ export const COMMANDS: Record<string, CommandLoader> = {
   entities: () => import("./commands/entities.ts"),
   panel: () => import("./commands/panel.ts"),
   panels: () => import("./commands/panels.ts"),
+  plan: () => import("./commands/plan.ts"),
+  task: () => import("./commands/task.ts"),
+  week: () => import("./commands/week.ts"),
+  tracker: () => import("./commands/tracker.ts"),
+  schedule: () => import("./commands/schedule.ts"),
 };
 
-export const USAGE = `exo ${VERSION}: the metrics event log of an Obsidian vault
+export const USAGE = `exo ${VERSION}: the metrics event log and the plan of an Obsidian vault
 
 Usage: exo [--vault <path>] [--json] <command> [args]
 
@@ -70,6 +75,21 @@ Commands:
   panel <note-path>#<index|title> [--timeout <seconds>]
                                                   run one exo panel of a note, print its rows
   panels fill [--dry-run]                         add default panels to metric notes that have none
+
+Plan (exo <group> --help for details):
+  plan [goals|projects|quarter|month|show|check|review|tasks|inventory]
+                                                  read the plan: vision, year, quarter, month, projects, tasks
+  plan new|adopt|set|milestone|period|ignore|retire|move ...
+                                                  change plan notes (note-editing clone only)
+  task add|done|start|drop|reopen|move|sweep|import ...
+                                                  add, change and move tasks (note-editing clone only)
+  plan delegated [--by person|project|state] [--attention]
+                                                  delegated tickets and tasks, attention first
+  plan refresh [--dry-run] [--max-writes N]       the hourly refresh: trackers, writes, lines, sweep, blocks, Home
+  week new [--dry-run]                            create next week's note, carrying open tasks
+  week report --facts | --write                   the Sunday accountability report
+  tracker pull|ingest|status|create|update ...    read Linear, Jira and Notion into the log; tickets on request
+  schedule install|remove|status                  the hourly refresh and the Sunday report under launchd (Mac)
 
 Global flags: --vault <path>, --json, --help, --version
 Exit codes: 0 done, 1 invalid input or failed check, 2 environment problem.`;

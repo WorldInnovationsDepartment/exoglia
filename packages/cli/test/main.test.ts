@@ -95,6 +95,12 @@ describe("dispatch", () => {
       ["panels"],
       ["panels", "x"],
       ["panels", "fill", "x"],
+      ["plan", "bogus"],
+      ["plan", "show"],
+      ["task"],
+      ["task", "add"],
+      ["week"],
+      ["week", "new", "x"],
     ];
     for (const argv of cases) {
       const r = await capture(argv, { cwd: d });
@@ -122,7 +128,7 @@ describe("dispatch", () => {
 
   test("every command has its own module exporting run()", async () => {
     const names = Object.keys(COMMANDS).sort();
-    expect(names).toEqual(["alias", "check", "confirm", "entities", "entity", "fix", "hooks", "import", "log", "metrics", "panel", "panels", "query", "status", "undo"]);
+    expect(names).toEqual(["alias", "check", "confirm", "entities", "entity", "fix", "hooks", "import", "log", "metrics", "panel", "panels", "plan", "query", "schedule", "status", "task", "tracker", "undo", "week"]);
     for (const name of names) {
       const mod = await COMMANDS[name]!();
       expect(typeof mod.run).toBe("function");

@@ -11,6 +11,7 @@ import {
   viewDataOf,
   type Database,
   type Located,
+  type PlanRows,
   type LogRecord,
   type Problem,
   type Registry,
@@ -69,7 +70,11 @@ export function loadVault(root: string): Vault {
   };
 }
 
-/** Opens the five read-only SQL views over a loaded vault. */
-export async function openDb(vault: Vault): Promise<Database> {
-  return openViews(sqlWasm(), viewDataOf(vault));
+/**
+ * Opens the read-only SQL views over a loaded vault. The plan views are empty unless `plan` rows are
+ * given; commands pass them only when the SQL names a `plan_` view, because reading the plan means
+ * reading every note of the vault.
+ */
+export async function openDb(vault: Vault, plan?: PlanRows): Promise<Database> {
+  return openViews(sqlWasm(), { ...viewDataOf(vault), ...(plan === undefined ? {} : { plan }) });
 }

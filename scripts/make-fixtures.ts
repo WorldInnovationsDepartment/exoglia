@@ -3,6 +3,8 @@
 //
 //   bun run scripts/make-fixtures.ts                regenerate fixtures/vault/Metrics/{events,registry}
 //   bun run scripts/make-fixtures.ts --demo <dir>   copy fixtures/vault into a fresh git repository at <dir>
+//   bun run scripts/make-fixtures.ts --demo-plan <dir>
+//                                                    copy fixtures/vault-plan likewise, as a note editor
 //
 // Regeneration builds a throwaway git vault in the system temp directory, writes the six metric
 // notes into it, drives the real CLI (`exo log`, `fix`, `undo`) with a fixed EXO_NOW per
@@ -54,20 +56,28 @@ function git(cwd: string, env: Record<string, string>, ...args: string[]): strin
  * sets the writer id `demo` and the zone Europe/Kyiv, and commits the files. Returns `dir`.
  * Used by `--demo` and by packages/cli/test/readme.test.ts.
  */
-export function createDemo(dir: string): string {
+/** The sample plan vault (README "Plan"), copied by `--demo-plan`. */
+export const PLAN_FIXTURE_VAULT = join(ROOT, "fixtures", "vault-plan");
+
+/**
+ * Copies a fixture vault into a fresh git repository at `dir`. `plan: true` copies the sample plan
+ * vault instead of the metrics one and marks the clone as a note editor.
+ */
+export function createDemo(dir: string, opts: { plan?: boolean } = {}): string {
   const target = resolve(dir);
   if (existsSync(target) && readdirSync(target).length > 0) throw new Error(`${target} exists and is not empty`);
   mkdirSync(target, { recursive: true });
   const env = isolatedGitEnv(mkdtempSync(join(tmpdir(), "exo-demo-cfg-")));
-  cpSync(FIXTURE_VAULT, target, { recursive: true });
+  cpSync(opts.plan ? PLAN_FIXTURE_VAULT : FIXTURE_VAULT, target, { recursive: true });
   git(target, env, "init", "-q", "-b", "main");
   git(target, env, "config", "--local", "user.name", "exo demo");
   git(target, env, "config", "--local", "user.email", "demo@example.invalid");
   git(target, env, "config", "--local", "commit.gpgsign", "false");
   git(target, env, "config", "--local", "exo.writer", DEMO_WRITER);
   git(target, env, "config", "--local", "exo.tz", DEMO_TZ);
+  if (opts.plan) git(target, env, "config", "--local", "exo.editNotes", "true");
   git(target, env, "add", "-A");
-  git(target, env, "commit", "-q", "-m", "fixtures: sample metrics vault");
+  git(target, env, "commit", "-q", "-m", opts.plan ? "fixtures: sample plan vault" : "fixtures: sample metrics vault");
   return target;
 }
 
@@ -271,15 +281,15 @@ function regenerate(): void {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  if (args[0] === "--demo") {
+  if (args[0] === "--demo" || args[0] === "--demo-plan") {
     const dir = args[1];
     if (!dir || args.length !== 2) {
-      console.error("usage: bun run scripts/make-fixtures.ts [--demo <dir>]");
+      console.error("usage: bun run scripts/make-fixtures.ts [--demo <dir> | --demo-plan <dir>]");
       process.exit(1);
     }
     let target: string;
     try {
-      target = createDemo(dir);
+      target = createDemo(dir, { plan: args[0] === "--demo-plan" });
     } catch (e) {
       console.error(`make-fixtures: ${e instanceof Error ? e.message : String(e)}`);
       process.exit(1);

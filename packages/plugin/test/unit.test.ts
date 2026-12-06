@@ -279,20 +279,29 @@ describe("Panel shell with a fake host", () => {
 
 describe("theme tokens", () => {
   const css = readFileSync(join(PLUGIN, "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const tokenBlock = /\.exo-panel\s*\{[^}]*--exo-text:[^}]*\}/.exec(css)?.[0] ?? "";
-  const rest = css.replace(tokenBlock, "");
+  // One token block per surface: the panels (.exo-panel) and the Map (.exo-map).
+  const block = (cls: string): string => new RegExp(`(?:^|\\n)\\.${cls}\\s*\\{[^}]*--exo-text:[^}]*\\}`).exec(css)?.[0] ?? "";
+  const panelBlock = block("exo-panel");
+  const mapBlock = block("exo-map");
+  const rest = css.replace(panelBlock, "").replace(mapBlock, "");
   const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color-mix)\(|\b(?:black|white|red|green|blue|gray|grey|orange|purple|yellow|pink|cyan)\b(?!-)/;
+  const declarations = (b: string): string[] => b.split("\n").filter((l) => /^\s*--exo-[\w-]+\s*:/.test(l));
 
-  test("tokens are declared once, from Obsidian variables", () => {
-    expect(tokenBlock).not.toBe("");
-    expect((css.match(/--exo-text:/g) ?? []).length).toBe(1);
-    for (const line of tokenBlock.split("\n").filter((l) => l.includes("--exo-") && l.includes(":") && !/--exo-h-/.test(l)))
-      expect(line).toMatch(/var\(--/);
+  test("tokens are declared once per surface, from Obsidian variables", () => {
+    expect(panelBlock).not.toBe("");
+    expect(mapBlock).not.toBe("");
+    expect((css.match(/--exo-text:/g) ?? []).length).toBe(2);
+    for (const line of declarations(panelBlock).filter((l) => !/--exo-h-/.test(l))) expect(line).toMatch(/var\(--/);
+    // The Map's colours and fonts are Obsidian variables; only sizes, durations and an easing are literal.
+    for (const line of declarations(mapBlock)) {
+      if (/var\(--/.test(line)) continue;
+      expect(line).toMatch(/^\s*--exo-[\w-]+:\s*(?:-?[\d.]+(?:px|ms)?|cubic-bezier\([\d.,\s]+\));\s*$/);
+    }
   });
 
-  test("outside the token block: no literal colour or font family, and only --exo-* variables", () => {
+  test("outside the token blocks: no literal colour or font family, and only --exo-* variables", () => {
     expect(COLOUR.test(rest.replace(/var\([^)]*\)/g, ""))).toBe(false);
-    expect([...rest.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1]!.trim())).toEqual(["var(--exo-font)"]);
+    expect([...rest.matchAll(/font-family:\s*([^;]+);/g)].map((m) => m[1]!.trim())).toEqual(["var(--exo-font)", "var(--exo-font)"]);
     const used = [...rest.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]!);
     expect(used.filter((v) => !v.startsWith("--exo-"))).toEqual([]);
   });
@@ -302,14 +311,15 @@ describe("theme tokens", () => {
     // chart option; there it must come from the computed style: no quoted family name, no literal
     // assigned to fontFamily, no CSS font-family declaration.
     const LITERAL_FAMILY = /font-family\s*:|fontFamily\s*[:=]\s*["'`]|["'`][^"'`\n]*\b(?:sans-serif|serif|monospace|system-ui|ui-sans-serif|-apple-system|cursive|fantasy|Inter|Arial|Helvetica|Roboto|Segoe)\b/;
+    const files = (dir: string): string[] =>
+      readdirSync(join(PLUGIN, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}/${e.name}`) : e.name.endsWith(".ts") ? [`${dir}/${e.name}`] : []));
     let checked = 0;
-    for (const f of readdirSync(join(PLUGIN, "src"))) {
-      if (!f.endsWith(".ts")) continue;
+    for (const f of files("src")) {
       checked++;
-      const src = readFileSync(join(PLUGIN, "src", f), "utf8").replace(/\/\/.*$/gm, "");
-      const font = f === "theme.ts" ? LITERAL_FAMILY.test(src) : /fontFamily|font-family/.test(src);
+      const src = readFileSync(join(PLUGIN, f), "utf8").replace(/\/\/.*$/gm, "");
+      const font = f === "src/theme.ts" ? LITERAL_FAMILY.test(src) : /fontFamily|font-family/.test(src);
       expect({ f, colour: /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|\bcolor-mix\(/.test(src), font }).toEqual({ f, colour: false, font: false });
     }
-    expect(checked).toBeGreaterThanOrEqual(16); // the renderers are covered too
+    expect(checked).toBeGreaterThanOrEqual(26); // the renderers and the Map are covered too
   });
 });

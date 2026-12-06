@@ -8,6 +8,7 @@ import {
   crlfFindings,
   checkNotes,
   checkVault,
+  checkFileContent,
   classifyPath,
   formatReport,
   reportJson,
@@ -18,7 +19,7 @@ import type { Context } from "../context.ts";
 import { EnvironmentError, EXIT_OK, EXIT_USAGE, UsageError } from "../errors.ts";
 import { blobBytes as gitBlobBytes, runGit } from "../git.ts";
 import { loadVault } from "../store.ts";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const USAGE = `Usage: exo check [--staged] [--strict]
@@ -46,7 +47,7 @@ async function vaultPrefix(ctx: Context): Promise<string> {
  */
 async function stagedPaths(ctx: Context, prefix: string): Promise<{ path: string; deleted: boolean; added: boolean }[]> {
   // Pathspecs are relative to the working directory (the vault root), output paths to the top level.
-  const r = await runGit(ctx.root, ["diff", "--cached", "--name-status", "-z", "--no-renames", "--", "Metrics/events/", "Metrics/registry/"]);
+  const r = await runGit(ctx.root, ["diff", "--cached", "--name-status", "-z", "--no-renames", "--", "Metrics/events/", "Metrics/registry/", "Plan/tracker/"]);
   if (r.code !== 0) throw new EnvironmentError(`git diff --cached failed: ${r.stderr.trim()}`, { code: "git-failed" });
   const parts = r.stdout.split("\0");
   const out: { path: string; deleted: boolean; added: boolean }[] = [];
@@ -56,6 +57,27 @@ async function stagedPaths(ctx: Context, prefix: string): Promise<{ path: string
     out.push({ path: top.slice(prefix.length), deleted: parts[i]!.startsWith("D"), added: parts[i]!.startsWith("A") });
   }
   return out;
+}
+
+/** Every file under Plan/tracker/, vault-relative (hidden files left out). */
+function trackerPaths(root: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(join(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const d of entries) {
+      if (d.name.startsWith(".") && d.name !== ".gitkeep") continue;
+      const p = `${rel}/${d.name}`;
+      if (d.isDirectory()) walk(p);
+      else out.push(p);
+    }
+  };
+  walk("Plan/tracker");
+  return out.sort();
 }
 
 /** The bytes of a blob (`:path` is the index, `HEAD:path` the last commit; top-level paths), or an error text. */
@@ -92,7 +114,22 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
         /* unreadable files are reported by the loader */
       }
     }
-    return emit(ctx, findings, files, strict);
+    const tracker = trackerPaths(ctx.root);
+    for (const p of tracker) {
+      const c = classifyPath(p);
+      if (c.kind === "keep") continue;
+      if (c.kind === "unexpected") {
+        findings.push(c.finding);
+        continue;
+      }
+      try {
+        const bytes = readFileSync(join(ctx.root, p));
+        findings.push(...checkFileContent(p, bytes, new Set()), ...crlfFindings(p, bytes));
+      } catch (e) {
+        findings.push({ severity: "error", file: p, code: "unreadable", message: `${p}: cannot be read (${(e as NodeJS.ErrnoException).code ?? "error"})` });
+      }
+    }
+    return emit(ctx, findings, files + tracker.length, strict);
   }
 
   const prefix = await vaultPrefix(ctx);

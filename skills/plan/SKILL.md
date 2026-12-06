@@ -121,10 +121,14 @@ after the same draft and yes.
 The family keeps its to-dos in a Notion database: the tracker source of `kind: notion` in
 `Plan/Trackers.md` (`family`). The family members whose to-dos go there are listed under `people:`
 with that source; Ukrainian case forms of a name ("Marta's", "to Marta") name the same person. The hourly
-refresh reads every open to-do. The user's (he is among the assignees, alone or with someone) become
-lines in `Plan/INBOX.md` with `[ticket:: FAM-n]` and the source's circle; when he ticks one, the
-refresh sets the to-do to Done in Notion. Everyone else's are listed under their holder in
-`exo plan delegated`, and those with no assignee under `unassigned`. They are never stalled and
+refresh reads every open to-do. All of them belong to the project Family (Personal life, `maintain`),
+whose `tracker` links the database (the user, 2026-12-05). The user's (he is among the assignees, alone
+or with someone) become lines in the Family inbox (`Projects/Personal/Family/INBOX.md`) with
+`[ticket:: FAM-n]`; when he ticks one, the refresh sets the to-do to Done in Notion. Everyone
+else's are listed under their holder in `exo plan delegated`, under Family by project, and those
+with no assignee under `unassigned`. On the Map, Family is a node under Personal life; its page
+holds the inbox and the others' to-dos. Without a project linking the database, the lines would go
+to `Plan/INBOX.md` with the source's circle. They are never stalled and
 never in the weekly note's delegated blocks.
 
 "add <name> a task: buy a present for mum by Friday":
@@ -142,7 +146,7 @@ person has two accounts and none is pinned: tell him, and offer to pin the one t
 `account:` under the person in `people:` (after his yes). Never pick an account yourself.
 
 For himself ("put in family for me: pay for the kindergarten") the assignee is his own name (`me:` of the
-source); the tool adds his line to `Plan/INBOX.md` at once: quote it in the reply. No `--in` or
+source); the tool adds his line to the Family inbox at once: quote it in the reply. No `--in` or
 `--project` for family to-dos. A change goes through `exo tracker update FAM-n --title/--assignee/--due`
 after the same draft and yes; a description is never changed.
 

@@ -20,6 +20,7 @@ import {
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { loadVault, openDb, readerWarning } from "../store.ts";
+import { planRowsIfNamed } from "../plan-cli.ts";
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   DEFAULT_TIMEOUT_SECONDS,
@@ -107,7 +108,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
   try {
     const vault = loadVault(ctx.root);
     for (const p of vault.problems) ctx.warn(readerWarning(p));
-    const db = await openDb(vault);
+    const db = await openDb(vault, await planRowsIfNamed(ctx, picked.value.source));
     try {
       db.exec(`pragma hard_heap_limit = ${WORKER_HEAP_LIMIT_BYTES}`);
       const today = panelToday(ctx.now(), await ctx.defaultTz());

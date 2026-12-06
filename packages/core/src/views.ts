@@ -4,8 +4,14 @@ import type { Database, SqlJsStatic } from "sql.js";
 import { loadSqlJs, openDatabase } from "./engine.ts";
 import type { WasmBytes } from "./engine.ts";
 import type { CaptureRecord, EntityDef, EventRecord, MetricDef } from "./types.ts";
+import { PLAN_VIEW_COLUMNS, PLAN_VIEW_NAMES, type PlanRows } from "./plan/views.ts";
 
 export type ViewData = {
+  /**
+   * Rows of the plan views (`planRows`). Absent: the plan views exist and are empty, which is how a
+   * host that loads plan data only for queries that name a `plan_` view keeps other queries fast.
+   */
+  plan?: PlanRows;
   /** Resolved events (see `resolve.ts`). */
   events: EventRecord[];
   captures: CaptureRecord[];
@@ -64,6 +70,10 @@ create view goals as
   select metric, 'week' as period, goal_week as target, agg, unit from _metrics where goal_week is not null
   union all
   select metric, 'month' as period, goal_month as target, agg, unit from _metrics where goal_month is not null;
+${PLAN_VIEW_NAMES.map((v) => {
+  const cols = PLAN_VIEW_COLUMNS[v].join(", ");
+  return `create table _${v} (${cols});\ncreate view ${v} as select ${cols} from _${v};`;
+}).join("\n")}
 `;
 
 /**
@@ -110,6 +120,11 @@ export function buildDatabase(SQL: SqlJsStatic, data: ViewData, opts: { minVersi
           JSON.stringify(n.aliases), n.src, n.recorded_at,
         ]),
       );
+      if (data.plan !== undefined)
+        for (const v of PLAN_VIEW_NAMES) {
+          const n = PLAN_VIEW_COLUMNS[v].length;
+          insertAll(db, `insert into _${v} values (${Array.from({ length: n }, () => "?").join(",")})`, data.plan[v]);
+        }
       db.exec("commit");
     } catch (e) {
       db.exec("rollback");

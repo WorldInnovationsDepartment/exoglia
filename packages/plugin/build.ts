@@ -16,7 +16,7 @@
 // requires anything but `obsidian` or references Node.
 
 import { build } from "esbuild";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -27,6 +27,8 @@ export const PLUGIN_ID = "exo-dashboards";
 export const RELEASE_DIR = join(ROOT, "dist", PLUGIN_ID);
 export const TEST_VAULT_DIR = join(ROOT, "dist", "exo-test-vault");
 const FIXTURE_METRICS = join(ROOT, "fixtures", "vault", "Metrics");
+/** The sample plan the Map draws in the test vault: fictional people, projects and tickets. */
+const FIXTURE_PLAN = join(ROOT, "fixtures", "vault-plan");
 const TEST_VAULT_NOTES = join(PLUGIN_DIR, "test-vault");
 /** Task 2.1: main.js must stay under this size. */
 export const MAX_MAIN_JS_BYTES = 2.5 * 1024 * 1024;
@@ -107,6 +109,14 @@ export function writeTestVault(pluginDir: string, vault: string = TEST_VAULT_DIR
 
   rmSync(join(vault, "Metrics"), { recursive: true, force: true });
   cpSync(FIXTURE_METRICS, join(vault, "Metrics"), { recursive: true });
+  // The plan for the Map. A rebuild puts back every note the Map's task actions changed.
+  for (const f of readdirSync(FIXTURE_PLAN)) {
+    if (f === "Metrics" || f.startsWith(".")) continue;
+    rmSync(join(vault, f), { recursive: true, force: true });
+    cpSync(join(FIXTURE_PLAN, f), join(vault, f), { recursive: true });
+  }
+  // One malformed line, so the Delegated view's notice for a skipped line can be seen.
+  appendFileSync(join(vault, "Plan", "tracker", "2026-11", "mac.jsonl"), '{"id":"01JD0000000000000000000099","kind":"ticket",\n');
   for (const f of readdirSync(TEST_VAULT_NOTES)) if (f.endsWith(".md")) copyFileSync(join(TEST_VAULT_NOTES, f), join(vault, f));
 }
 

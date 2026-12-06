@@ -25,10 +25,11 @@ import { createDemo, isolatedGitEnv, MAIN_TS, ROOT } from "../../../scripts/make
 const README = join(ROOT, "README.md");
 const NOW = "2026-11-23T10:00:00.000Z";
 const DEMO_PATH = "/tmp/exo-demo";
+const PLAN_DEMO_PATH = "/tmp/exo-plan-demo";
 const ULID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/g;
 
 /** The commands every one of which must have at least one tested example. */
-const COMMANDS = ["log", "confirm", "undo", "fix", "alias", "entity", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities", "panel", "panels fill"];
+const COMMANDS = ["log", "confirm", "undo", "fix", "alias", "entity", "query", "status", "check", "hooks install", "import wetware", "metrics", "entities", "panel", "panels fill", "plan", "task", "week", "tracker"];
 
 // --- engine begin -------------------------------------------------------------------------------
 
@@ -53,9 +54,9 @@ export interface Example {
 // `<<'EOF'`, `<<EOF`, `<<-EOF`; not a run of `<` inside a quoted string.
 const HEREDOC = /(?<![<'"])<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
 
-/** `log`, `hooks install`, `import wetware`, `panels fill`, ... for a line that starts with `exo`. */
+/** `log`, `hooks install`, `import wetware`, `panels fill`, ... for a line that starts with `exo` (after `VAR=value` assignments). */
 export function commandName(line: string): string | undefined {
-  const m = /^exo((?:\s+--json|\s+--vault\s+\S+)*)\s+(\S+)(?:\s+(\S+))?/.exec(line);
+  const m = /^(?:[A-Z_][A-Z0-9_]*=\S+\s+)*exo((?:\s+--json|\s+--vault\s+\S+)*)\s+(\S+)(?:\s+(\S+))?/.exec(line);
   if (!m) return undefined;
   const [, , first, second] = m;
   if (first === "hooks" || first === "import" || first === "panels") return `${first} ${second ?? ""}`.trim();
@@ -136,15 +137,19 @@ export interface Ran {
   codes: number[];
 }
 
-/** Runs the commands of an example from the repository root; `demo` is the real directory behind /tmp/exo-demo. */
+/**
+ * Runs the commands of an example from the repository root; `demo` is the real directory behind
+ * /tmp/exo-demo, or behind /tmp/exo-plan-demo when the example uses that path.
+ */
 export function runExample(ex: Example, env: Record<string, string>, demo: string | undefined): Ran {
   const real = demo === undefined ? undefined : realpathSync(demo);
+  const shown = ex.cmds.some((c) => c.text.includes(PLAN_DEMO_PATH)) ? PLAN_DEMO_PATH : DEMO_PATH;
   const ids: { proposal?: string; capture?: string; event?: string } = {};
   let stdout = "";
   const codes: number[] = [];
   for (const cmd of ex.cmds) {
     let text = cmd.text;
-    if (demo !== undefined) text = text.split(DEMO_PATH).join(demo);
+    if (demo !== undefined) text = text.split(shown).join(demo);
     text = text
       .replaceAll("<proposal-id>", ids.proposal ?? "<proposal-id>")
       .replaceAll("<capture-id>", ids.capture ?? "<capture-id>")
@@ -152,7 +157,7 @@ export function runExample(ex: Example, env: Record<string, string>, demo: strin
     const r = Bun.spawnSync(["sh", "-c", `exo() { bun "$EXO_MAIN" "$@"; }\n${text}`], { cwd: ROOT, env, stdin: "ignore" });
     let out = r.stdout.toString();
     if (demo !== undefined) {
-      for (const d of new Set([real!, demo])) out = out.split(d).join(DEMO_PATH);
+      for (const d of new Set([real!, demo])) out = out.split(d).join(shown);
     }
     Object.assign(ids, Object.fromEntries(Object.entries(idsIn(out)).filter(([, v]) => v !== undefined)));
     stdout += out;
@@ -204,7 +209,7 @@ describe("README examples", () => {
       if (ex.writes) {
         const parent = mkdtempSync(join(tmpdir(), "exo-readme-demo-"));
         temps.push(parent);
-        demo = createDemo(join(parent, "vault"));
+        demo = createDemo(join(parent, "vault"), { plan: ex.cmds.some((c) => c.text.includes(PLAN_DEMO_PATH)) });
       }
       const ran = runExample(ex, baseEnv, demo);
       if (ex.expected !== undefined) {

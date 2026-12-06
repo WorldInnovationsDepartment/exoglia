@@ -1,0 +1,5 @@
+# Real plan data (personal goals, colleagues' names, ticket titles) stays out of git.
+# The brief, map.css and build-comps.ts are tracked; delete a line here to commit what it covers.
+data/
+comps/
+.hallmark/

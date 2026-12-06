@@ -7,6 +7,7 @@ import { mapPanelResult, type PanelChart } from "./panel-map.ts";
 import { runQuery } from "./query.ts";
 import { viewDataOf, type LoadedMetrics } from "./sources.ts";
 import { buildDatabase } from "./views.ts";
+import type { PlanRows } from "./plan/views.ts";
 import type { Problem } from "./types.ts";
 
 /** Most rows a panel shows; a longer result is cut and flagged `truncated`. */
@@ -24,9 +25,12 @@ export type PanelSource = {
   notices: readonly Problem[];
 };
 
-/** Builds the database of loaded metrics and wraps it as a panel source. The caller closes `db`. */
-export function buildPanelSource(SQL: SqlJsStatic, loaded: LoadedMetrics): PanelSource {
-  return { db: buildDatabase(SQL, viewDataOf(loaded)), dataAsOf: loaded.dataAsOf, notices: loaded.problems };
+/**
+ * Builds the database of loaded metrics and wraps it as a panel source. The caller closes `db`.
+ * With `plan`, the `plan_` views hold the plan's rows; without, they exist and are empty.
+ */
+export function buildPanelSource(SQL: SqlJsStatic, loaded: LoadedMetrics, plan?: PlanRows): PanelSource {
+  return { db: buildDatabase(SQL, { ...viewDataOf(loaded), ...(plan ? { plan } : {}) }), dataAsOf: loaded.dataAsOf, notices: loaded.problems };
 }
 
 export type PanelRunInput = {

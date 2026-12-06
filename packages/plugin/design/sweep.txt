@@ -1,0 +1,62 @@
+# Map comps: Hallmark sweep, 2026-12-04
+
+Command (from this folder, with puppeteer-core installed):
+  HALLMARK_PUPPETEER=<dir with node_modules/puppeteer-core> node ~/.agents/skills/hallmark/scripts/sloplint.mjs map.css comps --genre modern-minimal --scope app --render
+
+Last run: sloplint: 0 FAIL, 0 WARN, 528 WAIVED, 14 DISMISSED, 20 NOTE across 38 file(s).
+Render tier: 185 screenshots in comps/.hallmark/shots (1280x800, 1440x900 and 1920x1080 folds; 1440 and 375 full pages).
+
+## How it got there
+- First render: 18 FAIL, 14 REFLEX, 8 WARN.
+  - 34: the trail's nav could not shrink and the page grid's auto column grew with it, so the bar and the node page ran past the screen.
+  - 73 and 72: text clipped by CSS (ellipsis, line clamp) in the mind map and the blind spots.
+  - 39b: 28px segments.
+  - 49b: wrapping links.
+  - F25: blind spots hidden on a phone.
+- Fixes:
+  - the page grid is minmax(0, 1fr) and the trail's nav shrinks;
+  - the mind map's text is never clipped by CSS: titles get two lines, meta lines one, cut at a word at build time from measured character widths (charw.json);
+  - the property panel stacks label over value;
+  - ticket keys never wrap;
+  - a group's summary keeps its width.
+- After the finish review: the emoji at the start of one tracker title tripped 30a once overdue to-do tickets became rows; the Map drops a ticket title's leading emoji.
+
+## Waivers and dismissals (in the stamp, map.css lines 5 to 7)
+- 39b, waived: each segment is 28px inside the 32px track and its ::before takes the hit area to 32px. The view switch and the group-by switch are each one 32px control, the height of the filter and Add task.
+- 49b, waived: every wrapping link is a whole task, ticket or goal name at two lines at most. Past two it is cut at a word with an ellipsis: in the build for the tree, by a CSS two-line clamp on a phone.
+  - On a phone sloplint counts a clamped title's hidden lines (it reports 3 to 8). The screenshots show two lines.
+  - The count rose from 50 to 524 when tickets got their tracker links: sloplint skips links to "#", and 440 of the 524 are ticket titles in the four Delegated comps, all at 320 to 414px.
+- F25, dismissed: the words hidden on a phone are the blind-spots panel. A phone gets it as the closed "Blind spots" disclosure at the top of the Strategic and Operational views.
+- 19, NOTE only: the dashes are in Alex's plan lines and the trackers' ticket titles (copy: verbatim).
+
+## Finish review (subagent, fresh context): first word "fix", 8 findings
+1. Overdue tickets hidden in the backlog fold: resolved. Overdue and due-soon tickets are rows whatever their state; one person's three overdue to-do tickets now show.
+2. Next steps cut to two or three words: partial.
+   - A milestone has its project's whole line, with its date leading the counts line.
+   - Dates drop the year within 300 days of today.
+   - The "N this week" count is dropped, since the tasks are drawn beside it.
+   - Open: the columns stay sized for 1280. The plugin lays out to the leaf's width and gives the extra to Projects and This week; static comps cannot.
+3. The first screen shows the empty circles: partial.
+   - A circle with nothing planned is one node, and a five-year goal takes one line, so P1 moved up about 260px.
+   - Open: it still starts below the fold. The plugin opens the map scrolled to the selected node, which a static page cannot do.
+4. Phone rows cut titles to a few words: resolved.
+   - A ticket is two lines: the title, then key, state, signal and days in state.
+   - An outline row takes two lines for the name, then the next step and its date.
+5. Long run of single-row groups and duplicate people: resolved.
+   - The 14 people with nothing in work share one compact group.
+   - A person is one group across trackers: 30 people, not 33.
+6. The error state blanks the map: resolved. The notice sits above the last map that could be read. The bad line is a heading, not a goal, so nothing in the map is flagged.
+7. Node page head size and 880px cap: resolved. "Properties" uses the panel head; the main column runs to the panel.
+8. Unlabelled days figure: resolved. A column head names "In state" on desktop, and the figure reads "98d in state" on a phone.
+
+## After approval (2026-12-04)
+- Every group and every "N more" row is a native disclosure (details and summary), so a person's group folds and opens with the keyboard and with scripting off.
+- A ticket opens its tracker page in a new tab.
+- Strategic has a horizon switch: Year, the quarter (Q4) and the month (December). Two new comps, light and dark: strategic-quarter and strategic-month.
+- On a phone the tools row wraps and the horizon switch takes the full width (34 had flagged it 74px past the screen).
+
+## Last run by gate (evidence lines are left out: they quote plan lines)
+- DISMISSED F25: 14
+- NOTE 19: 20
+- WAIVED 39b: 4
+- WAIVED 49b: 524

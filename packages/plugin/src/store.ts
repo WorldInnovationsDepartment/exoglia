@@ -11,7 +11,9 @@
 import {
   assembleMetrics,
   buildPanelSource,
+  type LoadedMetrics,
   parseSourceFile,
+  type PlanRows,
   type LogRecord,
   type PanelSource,
   type ParsedSourceFile,
@@ -19,6 +21,7 @@ import {
   type SqlJsStatic,
 } from "@exoglia/core";
 import { decodeUtf8, listMetricsFiles, type FileKind, type ListedFile, type VaultAdapterLike } from "./files.ts";
+import { PlanReadError } from "./panel.ts";
 
 type Stamp = { mtime: number; size: number };
 type Entry = Stamp & {
@@ -30,10 +33,15 @@ type Entry = Stamp & {
 
 export type StoreStats = { builds: number; reads: number; checks: number };
 
+/** The plan's rows for the `plan_` views, with the plan's version; throws when the plan cannot be read. */
+export type PlanRowsSource = () => Promise<{ rows: PlanRows; version: number }>;
+
 export class MetricsStore {
   /** Increments with every rebuild; part of the panel result cache key. */
   version = 0;
   readonly stats: StoreStats = { builds: 0, reads: 0, checks: 0 };
+  /** Builds of the source with the plan's rows. */
+  planBuilds = 0;
   private files = new Map<string, Entry>();
   private source: PanelSource | null = null;
   private signature: string | null = null;
@@ -41,11 +49,19 @@ export class MetricsStore {
   private checkedAt = 0;
   private inflight: Promise<void> | null = null;
   private closed = false;
+  private loaded: LoadedMetrics | null = null;
+  private SQL: SqlJsStatic | null = null;
+  /** The source with the plan's rows: built only when a query names a `plan_` view. */
+  private planSource: PanelSource | null = null;
+  private planKey: string | null = null;
+  private planVersion = 0;
+  private planInflight: Promise<void> | null = null;
 
   constructor(
     private readonly adapter: VaultAdapterLike,
     private readonly engine: () => Promise<SqlJsStatic>,
     private readonly clock: () => number = () => Date.now(),
+    private readonly planRows: PlanRowsSource | null = null,
   ) {}
 
   /** The next `ready()` re-checks the files whatever their age (a vault event, a note opened, ...). */
@@ -58,9 +74,14 @@ export class MetricsStore {
    * check is younger than `maxAgeMs` and nothing marked the store stale, and rebuilds when
    * something changed. Concurrent calls share one check. Throws when the engine or the vault fails.
    */
-  async ready(maxAgeMs = 0): Promise<void> {
+  async ready(maxAgeMs = 0, opts: { plan?: boolean } = {}): Promise<void> {
+    await this.readyMetrics(maxAgeMs);
+    if (opts.plan) await this.readyPlan();
+  }
+
+  private readyMetrics(maxAgeMs: number): Promise<void> {
     if (this.inflight) return this.inflight;
-    if (this.source && !this.stale && this.clock() - this.checkedAt < maxAgeMs) return;
+    if (this.source && !this.stale && this.clock() - this.checkedAt < maxAgeMs) return Promise.resolve();
     const p = this.sync().finally(() => {
       if (this.inflight === p) this.inflight = null;
     });
@@ -68,8 +89,41 @@ export class MetricsStore {
     return p;
   }
 
+  /** Builds (or keeps) the source with the plan's rows, for the metrics and the plan as they are now. */
+  private readyPlan(): Promise<void> {
+    if (this.planInflight) return this.planInflight;
+    const p = (async () => {
+      if (!this.planRows) throw new PlanReadError("no plan is available to the panels");
+      let got: { rows: PlanRows; version: number };
+      try {
+        got = await this.planRows();
+      } catch (e) {
+        throw new PlanReadError(e instanceof Error ? e.message : String(e));
+      }
+      const key = `${this.version}\u0000${got.version}`;
+      if (this.planSource && this.planKey === key) return;
+      if (!this.loaded || !this.SQL || this.closed) return;
+      const built = buildPanelSource(this.SQL, this.loaded, got.rows);
+      const old = this.planSource;
+      this.planSource = built;
+      this.planKey = key;
+      this.planVersion++;
+      this.planBuilds++;
+      try {
+        old?.db.close();
+      } catch {
+        /* ignore */
+      }
+    })().finally(() => {
+      if (this.planInflight === p) this.planInflight = null;
+    });
+    this.planInflight = p;
+    return p;
+  }
+
   /** The current source and its version, taken synchronously right before a panel runs. */
-  snapshot(): { source: PanelSource; version: number } | null {
+  snapshot(opts: { plan?: boolean } = {}): { source: PanelSource; version: number } | null {
+    if (opts.plan) return this.planSource ? { source: this.planSource, version: this.planVersion } : null;
     return this.source ? { source: this.source, version: this.version } : null;
   }
 
@@ -82,12 +136,15 @@ export class MetricsStore {
 
   close(): void {
     this.closed = true;
-    try {
-      this.source?.db.close();
-    } catch {
-      /* already closed */
+    for (const src of [this.source, this.planSource]) {
+      try {
+        src?.db.close();
+      } catch {
+        /* already closed */
+      }
     }
     this.source = null;
+    this.planSource = null;
     this.files.clear();
   }
 
@@ -145,6 +202,8 @@ export class MetricsStore {
       return;
     }
     const old = this.source;
+    this.loaded = loaded;
+    this.SQL = SQL;
     this.source = built;
     this.files = next;
     this.signature = signature;

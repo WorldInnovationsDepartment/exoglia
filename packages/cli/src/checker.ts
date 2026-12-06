@@ -11,6 +11,7 @@ import {
   parseEventFile,
   parseMetricNote,
   parseRegistryFile,
+  parseTrackerLog,
   type AnyRecord,
   type Located,
   type Problem,
@@ -115,6 +116,8 @@ export function unexpectedFinding(path: string, reason: string): Finding {
 
 export type PathClass =
   | { kind: "events"; writer: string; month: string }
+  /** `Plan/tracker/<YYYY-MM>/<writer>.jsonl`, the tracker log. */
+  | { kind: "tracker"; writer: string; month: string }
   | { kind: "registry"; writer: string }
   /** `.gitkeep`: allowed and ignored. */
   | { kind: "keep" }
@@ -135,6 +138,15 @@ function badName(name: string): string {
 export function classifyPath(path: string): PathClass {
   const s = path.split("/");
   const bad = (reason: string): PathClass => ({ kind: "unexpected", finding: unexpectedFinding(path, reason) });
+  if (s[0] === "Plan" && s[1] === "tracker" && s.length >= 3) {
+    if (s.length === 3) return s[2] === ".gitkeep" ? { kind: "keep" } : bad("expected a YYYY-MM directory");
+    if (!MONTH_DIR_RE.test(s[2]!)) return bad("directory name is not YYYY-MM");
+    if (s.length > 4) return bad("nested too deep");
+    const name = s[3]!;
+    if (name === ".gitkeep") return { kind: "keep" };
+    const writer = writerOf(name);
+    return writer === undefined ? bad(badName(name)) : { kind: "tracker", writer, month: s[2]! };
+  }
   if (s[0] !== "Metrics") return { kind: "outside" };
   if (s[1] === "events" && s.length >= 3) {
     if (s.length === 3) return s[2] === ".gitkeep" ? { kind: "keep" } : bad("expected a YYYY-MM directory");
@@ -248,6 +260,7 @@ export function checkFileContent(path: string, content: string | Uint8Array, dec
   const c = classifyPath(path);
   if (c.kind === "unexpected") return [c.finding];
   if (c.kind === "keep" || c.kind === "outside") return [];
+  if (c.kind === "tracker") return trackerFindings(path, c.writer, content, 0);
   const parsed = c.kind === "events" ? parseEventFile(content, path) : parseRegistryFile(content, path);
   return [
     ...parsed.problems.map((p) => fromProblem(p)),
@@ -299,7 +312,23 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /** Findings of one file's full content, with the missing-final-newline problem optionally left out. */
-function wholeFileFindings(path: string, c: Extract<PathClass, { kind: "events" | "registry" }>, bytes: Uint8Array, declared: ReadonlySet<string>): Finding[] {
+/** Reader problems of tracker log lines and `src` against the file's writer; lines numbered from `offset` + 1. */
+function trackerFindings(path: string, writer: string, content: string | Uint8Array, offset: number): Finding[] {
+  const text = typeof content === "string" ? content : new TextDecoder().decode(content);
+  const r = parseTrackerLog(text, path);
+  const out: Finding[] = [];
+  for (const p of r.problems) {
+    const f = fromProblem(p);
+    if (f.line !== undefined) f.line += offset;
+    out.push(f);
+  }
+  for (const l of r.records)
+    if (l.record.src !== writer)
+      out.push(finding("error", "src-mismatch", path, l.line + offset, `${l.record.kind} ${l.record.id} has src "${l.record.src}" but the file belongs to writer "${writer}"`));
+  return out;
+}
+
+function wholeFileFindings(path: string, c: Extract<PathClass, { kind: "events" | "registry" | "tracker" }>, bytes: Uint8Array, declared: ReadonlySet<string>): Finding[] {
   return [...checkFileContent(path, bytes, declared), ...crlfFindings(path, bytes)];
 }
 
@@ -363,6 +392,13 @@ export function checkStagedChange(
   const out: Finding[] = [];
   const offset = lineCount(head); // appended text starts at line offset + 1
   const appended = staged.subarray(appendFrom);
+  if (c.kind === "tracker") {
+    const out = [...trackerFindings(path, c.writer, appended, lineCount(head)), ...crlfFindings(path, appended, lineCount(head) + 1)];
+    const old = wholeFileFindings(path, c, head, declared).filter((f) => f.severity === "error" && f.code !== "missing-final-newline");
+    if (old.length > 0)
+      out.push(finding("warning", "older-problems", path, undefined, `${old.length} older problem${old.length === 1 ? "" : "s"} in the already committed part of this file; run \`exo check\` to see them`));
+    return out;
+  }
   const parsed = c.kind === "events" ? parseEventFile(appended, path) : parseRegistryFile(appended, path);
   for (const p of parsed.problems) {
     const f = fromProblem(p);

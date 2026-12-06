@@ -3,10 +3,10 @@
 // answers only "obsidian". Component semantics follow Obsidian: children load with their parent,
 // and unload runs every registered cleanup (events, DOM listeners, intervals).
 
-import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { parseNotePanels } from "@exoglia/core";
+import { parseFrontMatter, parseNotePanels } from "@exoglia/core";
 
 type Cleanup = () => void;
 
@@ -68,12 +68,22 @@ class Events {
   }
 }
 
-export type AdapterLog = { list: number; stat: number; read: number };
+export type AdapterLog = { list: number; stat: number; read: number; paths: string[] };
+
+/** Faults a test injects into file access: reads that wait, reads that fail, writes that fail. */
+export type Faults = {
+  /** While set, every readBinary waits for it. */
+  hold: Promise<void> | null;
+  readFails: ((path: string) => boolean) | null;
+  writeFails: ((path: string) => boolean) | null;
+  listFails: boolean;
+};
 
 /** `app.vault.adapter` over a directory on disk (list/stat/readBinary as Obsidian's adapter). */
-export function diskAdapter(root: string, log: AdapterLog = { list: 0, stat: 0, read: 0 }) {
+export function diskAdapter(root: string, log: AdapterLog = { list: 0, stat: 0, read: 0, paths: [] }, faults: Faults = { hold: null, readFails: null, writeFails: null, listFails: false }) {
   return {
     log,
+    faults,
     async list(p: string) {
       log.list++;
       const files: string[] = [];
@@ -89,14 +99,30 @@ export function diskAdapter(root: string, log: AdapterLog = { list: 0, stat: 0, 
     },
     async readBinary(p: string) {
       log.read++;
+      log.paths.push(p);
+      if (faults.hold) await faults.hold;
+      if (faults.readFails?.(p)) throw new Error("EACCES: the file is locked while it syncs");
       const b = readFileSync(join(root, p));
       return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
     },
     async read(p: string) {
       log.read++;
+      log.paths.push(p);
       return readFileSync(join(root, p), "utf8");
     },
   };
+}
+
+/** Every file under `root` (dot folders skipped), as vault paths. */
+function walk(root: string, dir = ""): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+    if (e.name.startsWith(".")) continue;
+    const p = dir ? `${dir}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...walk(root, p));
+    else out.push(p);
+  }
+  return out;
 }
 
 export type Harness = ReturnType<typeof createHarness>;
@@ -165,6 +191,104 @@ export function createHarness(code: string, vaultRoot: string) {
       this.containerEl = el;
     }
   }
+  // Views, leaves and the workspace: a view type's factory, leaves that hold one view each, the
+  // saved state a restart hands back, notes opened from the Map, links opened in the browser.
+  const viewTypes = new Map<string, (leaf: any) => any>();
+  const commands = new Map<string, { id: string; name: string; callback: () => unknown }>();
+  const ribbon: { icon: string; title: string; click: () => unknown }[] = [];
+  const notices: string[] = [];
+  const opened: { path: string; line: number | null }[] = [];
+  const urls: string[] = [];
+  const leaves: any[] = [];
+  let layoutSaves = 0;
+
+  class View extends Component {
+    app: any;
+    leaf: any;
+    containerEl: HTMLElement;
+    constructor(leaf: any) {
+      super();
+      this.leaf = leaf;
+      this.app = leaf.app;
+      this.containerEl = win.document.createElement("div") as unknown as HTMLElement;
+      this.containerEl.className = "workspace-leaf-content";
+    }
+    getViewType(): string {
+      return "empty";
+    }
+    getDisplayText(): string {
+      return "";
+    }
+    getIcon(): string {
+      return "";
+    }
+    getState(): Record<string, unknown> {
+      return {};
+    }
+    async setState(_state: unknown, _result: unknown): Promise<void> {}
+    async onOpen(): Promise<void> {}
+    async onClose(): Promise<void> {}
+  }
+  class ItemView extends View {
+    contentEl: HTMLElement;
+    constructor(leaf: any) {
+      super(leaf);
+      const head = win.document.createElement("div");
+      head.className = "view-header";
+      this.contentEl = win.document.createElement("div") as unknown as HTMLElement;
+      this.contentEl.className = "view-content";
+      (this.containerEl as any).append(head, this.contentEl);
+    }
+  }
+  class WorkspaceLeaf {
+    view: any = null;
+    containerEl: HTMLElement;
+    constructor(readonly app: any) {
+      this.containerEl = win.document.createElement("div") as unknown as HTMLElement;
+      this.containerEl.className = "workspace-leaf";
+      (win.document.body as any).append(this.containerEl);
+    }
+    async setViewState(vs: { type: string; state?: unknown; active?: boolean }): Promise<void> {
+      await this.close();
+      const make = viewTypes.get(vs.type);
+      if (!make) return;
+      const v = make(this);
+      this.view = v;
+      this.containerEl.append(v.containerEl);
+      v.load();
+      await v.onOpen();
+      if (vs.state !== undefined) await v.setState(vs.state, { history: false });
+    }
+    getViewState(): { type: string; state: Record<string, unknown> } {
+      return { type: this.view?.getViewType() ?? "empty", state: this.view?.getState() ?? {} };
+    }
+    async openFile(file: { path: string }, openState?: { eState?: { line?: number } }): Promise<void> {
+      opened.push({ path: file.path, line: openState?.eState?.line ?? null });
+    }
+    async close(): Promise<void> {
+      if (!this.view) return;
+      const v = this.view;
+      this.view = null;
+      await v.onClose();
+      v.unload();
+      v.containerEl.remove();
+    }
+    async detach(): Promise<void> {
+      await this.close();
+      this.containerEl.remove();
+      const i = leaves.indexOf(this);
+      if (i >= 0) leaves.splice(i, 1);
+    }
+  }
+  class Notice {
+    constructor(message: string) {
+      notices.push(message);
+    }
+    hide(): void {}
+  }
+
+  /** The plugin's data file (`data.json` in its folder): what `saveData` wrote last, and each save. */
+  const pluginData: { value: unknown; saves: unknown[] } = { value: null, saves: [] };
   class Plugin extends Component {
     app: any;
     manifest: any;
@@ -173,18 +297,129 @@ export function createHarness(code: string, vaultRoot: string) {
       this.app = app;
       this.manifest = manifest;
     }
+    async loadData(): Promise<unknown> {
+      return pluginData.value === null ? null : JSON.parse(JSON.stringify(pluginData.value));
+    }
+    async saveData(d: unknown): Promise<void> {
+      pluginData.value = JSON.parse(JSON.stringify(d));
+      pluginData.saves.push(pluginData.value);
+    }
     registerMarkdownCodeBlockProcessor(lang: string, fn: any) {
       processors[lang] = fn;
       this.register(() => delete processors[lang]);
     }
+    registerView(type: string, make: (leaf: any) => any) {
+      viewTypes.set(type, make);
+      this.register(() => {
+        viewTypes.delete(type);
+        for (const l of leaves) if (l.view?.getViewType() === type) void l.close();
+      });
+    }
+    addCommand(cmd: { id: string; name: string; callback: () => unknown }) {
+      commands.set(cmd.id, cmd);
+      this.register(() => commands.delete(cmd.id));
+      return cmd;
+    }
+    addRibbonIcon(icon: string, title: string, click: () => unknown) {
+      const r = { icon, title, click };
+      ribbon.push(r);
+      this.register(() => ribbon.splice(ribbon.indexOf(r), 1));
+      return win.document.createElement("div");
+    }
   }
-  const obsidian = { Plugin, MarkdownRenderChild, Component };
+  const obsidian = { Plugin, MarkdownRenderChild, Component, ItemView, View, WorkspaceLeaf, Notice };
 
-  const adapterLog: AdapterLog = { list: 0, stat: 0, read: 0 };
-  const adapter = diskAdapter(vaultRoot, adapterLog);
-  const vault = Object.assign(new Events(), { adapter });
-  const workspace = new Events();
-  const app = { vault, workspace };
+  const adapterLog: AdapterLog = { list: 0, stat: 0, read: 0, paths: [] };
+  const faults: Faults = { hold: null, readFails: null, writeFails: null, listFails: false };
+  const adapter = diskAdapter(vaultRoot, adapterLog, faults);
+  /** Paths the metadata cache has not indexed yet (getFileCache answers null). */
+  const unindexed = new Set<string>();
+  /** Every write through the vault: process, create, modify. */
+  const writes: string[] = [];
+  const fileOf = (path: string) => {
+    const abs = join(vaultRoot, path);
+    if (!existsSync(abs) || !statSync(abs).isFile()) return null;
+    const st = statSync(abs);
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const dot = name.lastIndexOf(".");
+    return { path, name, basename: dot > 0 ? name.slice(0, dot) : name, extension: dot > 0 ? name.slice(dot + 1) : "", stat: { mtime: st.mtimeMs, ctime: st.ctimeMs, size: st.size }, parent: null };
+  };
+  const vault: any = Object.assign(new Events(), {
+    adapter,
+    getMarkdownFiles() {
+      if (faults.listFails) throw new Error("the vault index is not ready");
+      return walk(vaultRoot)
+        .filter((p) => p.endsWith(".md"))
+        .map(fileOf)
+        .filter((f) => f !== null);
+    },
+    getAbstractFileByPath(path: string) {
+      return fileOf(path);
+    },
+    getFileByPath(path: string) {
+      return fileOf(path);
+    },
+    async read(file: { path: string }) {
+      if (faults.readFails?.(file.path)) throw new Error("EACCES: the file is locked while it syncs");
+      return readFileSync(join(vaultRoot, file.path), "utf8");
+    },
+    async cachedRead(file: { path: string }) {
+      return readFileSync(join(vaultRoot, file.path), "utf8");
+    },
+    async process(file: { path: string }, fn: (data: string) => string) {
+      if (faults.writeFails?.(file.path)) throw new Error("EPERM: the note could not be written");
+      const abs = join(vaultRoot, file.path);
+      const before = readFileSync(abs, "utf8");
+      const after = fn(before);
+      if (after !== before) {
+        writeFileSync(abs, after);
+        writes.push(file.path);
+        vault.trigger("modify", fileOf(file.path));
+      }
+      return after;
+    },
+    async create(path: string, data: string) {
+      if (faults.writeFails?.(path)) throw new Error("EPERM: the note could not be written");
+      const abs = join(vaultRoot, path);
+      if (existsSync(abs)) throw new Error("File already exists.");
+      writeFileSync(abs, data);
+      writes.push(path);
+      const f = fileOf(path);
+      vault.trigger("create", f);
+      return f;
+    },
+  });
+  const metadataCache: any = Object.assign(new Events(), {
+    getFileCache(file: { path: string }) {
+      if (unindexed.has(file.path)) return null;
+      const abs = join(vaultRoot, file.path);
+      if (!existsSync(abs)) return null;
+      const fm = parseFrontMatter(readFileSync(abs, "utf8"), file.path);
+      return fm.data ? { frontmatter: fm.data } : {};
+    },
+  });
+  const workspace: any = Object.assign(new Events(), {
+    getLeaf(_newLeaf?: unknown) {
+      const l = new WorkspaceLeaf(app);
+      leaves.push(l);
+      return l;
+    },
+    getLeavesOfType(type: string) {
+      return leaves.filter((l) => l.view?.getViewType() === type);
+    },
+    async revealLeaf(_leaf: unknown) {},
+    requestSaveLayout() {
+      layoutSaves++;
+    },
+    onLayoutReady(cb: () => void) {
+      cb();
+    },
+  });
+  const app = { vault, workspace, metadataCache };
+  (win as any).open = (url: string) => {
+    urls.push(url);
+    return null;
+  };
 
   const mod = { exports: {} as any };
   const requires: string[] = [];
@@ -248,7 +483,44 @@ export function createHarness(code: string, vaultRoot: string) {
     }
   }
 
-  return { win, plugin, app, vault, workspace, adapter, adapterLog, processors, intervals, requires, openNote, restore, layout, resizeAll, observers };
+  /** Runs a registered command by id. */
+  async function runCommand(id: string): Promise<void> {
+    const c = commands.get(id);
+    if (!c) throw new Error(`no command ${id}`);
+    await c.callback();
+  }
+
+  return {
+    win,
+    plugin,
+    app,
+    vault,
+    workspace,
+    metadataCache,
+    adapter,
+    adapterLog,
+    faults,
+    unindexed,
+    writes,
+    processors,
+    intervals,
+    requires,
+    openNote,
+    restore,
+    layout,
+    resizeAll,
+    observers,
+    viewTypes,
+    commands,
+    ribbon,
+    notices,
+    opened,
+    urls,
+    leaves,
+    runCommand,
+    layoutSaves: () => layoutSaves,
+    pluginData,
+  };
 }
 
 /** Waits until `pred` holds (or throws after `ms`). */

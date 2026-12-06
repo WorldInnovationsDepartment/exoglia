@@ -5,7 +5,7 @@
 // Every step runs inside this panel's own guard: whatever fails (YAML, binding, the validator,
 // SQL, the engine, reading the vault, a renderer) is shown in this panel only.
 
-import { parsePanelBlock, runPanel, type PanelRun, type PanelSource, type PanelSpec } from "@exoglia/core";
+import { namesPlanView, parsePanelBlock, runPanel, type PanelRun, type PanelSource, type PanelSpec } from "@exoglia/core";
 import { h } from "./dom.ts";
 import { dataAsOfText, foldNotices, panelNotices, periodLabel, rangeText } from "./format.ts";
 import {
@@ -25,14 +25,17 @@ export type PanelState = "loading" | "empty" | "error" | "full";
 
 /** An engine start failure, told apart from other failures so the panel can say what failed. */
 export class EngineError extends Error {}
+/** The plan behind a query that names a `plan_` view could not be read. */
+export class PlanReadError extends Error {}
 
 export type PropertiesResult = { ok: true; properties: Record<string, unknown> } | { ok: false; message: string };
 
 /** What a panel needs from the plugin. */
 export interface PanelHost {
   store: {
-    ready(maxAgeMs?: number): Promise<void>;
-    snapshot(): { source: PanelSource; version: number } | null;
+    /** With `plan`, the source whose `plan_` views hold the plan (built only for a query that names one). */
+    ready(maxAgeMs?: number, opts?: { plan?: boolean }): Promise<void>;
+    snapshot(opts?: { plan?: boolean }): { source: PanelSource; version: number } | null;
     readonly version: number;
   };
   /** The note's properties, read with core's front matter parser (what `exo panel` binds). */
@@ -90,6 +93,8 @@ export class Panel {
   private readonly titleEl: HTMLElement;
   private readonly doc: Document;
   private readonly spec: PanelSpec | null;
+  /** The query names a `plan_` view: it runs on the source that holds the plan. */
+  private readonly plan: boolean;
   state: PanelState = "loading";
   /** The run currently shown (null before the first result or after a failure). */
   lastRun: PanelRun | null = null;
@@ -119,6 +124,7 @@ export class Panel {
     this.doc = container.ownerDocument;
     const parsed = parsePanelBlock(block);
     this.spec = parsed.ok ? parsed.value : null;
+    this.plan = this.spec !== null && namesPlanView(this.spec.sql);
     const type = this.spec?.type ?? "unknown";
     this.root = h(this.doc, "div", `exo-panel exo-type-${type}${this.spec?.goal != null ? " exo-has-goal" : ""}`);
     const head = h(this.doc, "div", "exo-panel-head");
@@ -137,7 +143,7 @@ export class Panel {
   start(): void {
     try {
       const props = this.host.peekProperties(this.sourcePath);
-      const snap = this.host.store.snapshot();
+      const snap = this.host.store.snapshot({ plan: this.plan });
       if (props?.ok && snap) {
         const hit = this.host.results.get(resultKey(snap.version, this.host.today(), props.properties, this.block));
         if (hit) this.show({ kind: "run", run: hit, version: snap.version });
@@ -204,15 +210,16 @@ export class Panel {
 
   private async compute(maxAgeMs: number): Promise<Outcome> {
     try {
-      await this.host.store.ready(maxAgeMs);
+      await this.host.store.ready(maxAgeMs, { plan: this.plan });
     } catch (e) {
       if (e instanceof EngineError) return { kind: "failure", message: `The SQL engine could not start: ${e.message}` };
+      if (e instanceof PlanReadError) return { kind: "failure", message: `The plan could not be read: ${e.message}` };
       return { kind: "failure", message: `Could not read the metrics files: ${message(e)}` };
     }
     const props = await this.host.properties(this.sourcePath, maxAgeMs);
     if (!props.ok) return { kind: "failure", message: props.message };
     // From here on synchronous: the source cannot be swapped while the query runs.
-    const snap = this.host.store.snapshot();
+    const snap = this.host.store.snapshot({ plan: this.plan });
     if (!snap) return { kind: "failure", message: "The metrics data is not loaded" };
     const today = this.host.today();
     const key = resultKey(snap.version, today, props.properties, this.block);

@@ -20,3 +20,4 @@ export * from "./panel.ts";
 export * from "./panel-map.ts";
 export * from "./panel-run.ts";
 export * from "./panel-templates.ts";
+export * from "./plan/index.ts";

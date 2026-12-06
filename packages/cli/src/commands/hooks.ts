@@ -10,7 +10,7 @@ import { VERSION } from "../version.ts";
 const USAGE = `Usage: exo hooks install [--force]
 
 Writes the pre-commit hook into the clone's hooks directory (git rev-parse --git-path hooks).
-The hook runs "exo check --staged" only when files under Metrics/events/ or Metrics/registry/
+The hook runs "exo check --staged" only when files under Metrics/events/, Metrics/registry/ or Plan/tracker/
 are staged or deleted; every other commit passes untouched and needs no bun.
   --force   replace a pre-commit hook that exo did not write (the old one is saved as
             pre-commit.before-exo)`;
@@ -23,12 +23,13 @@ export function hookScript(version: string = VERSION): string {
   return `#!/bin/sh
 ${HOOK_MARKER} (written by "exo hooks install", exo ${version}; re-run it to update)
 #
-# Validates staged metrics files with "exo check --staged". Commits that stage nothing under
-# Metrics/events/ or Metrics/registry/ pass untouched and need neither bun nor exo.
+# Validates staged metrics and tracker log files with "exo check --staged". Commits that stage
+# nothing under Metrics/events/, Metrics/registry/ or Plan/tracker/ pass untouched and need neither
+# bun nor exo.
 # EXO_BIN overrides the script to run (tests run the CLI from source).
 
 # NUL-separated names, so every file name is handled; .gitkeep files do not count.
-staged=$(git diff --cached --name-only -z --no-renames --diff-filter=ACDMR -- Metrics/events/ Metrics/registry/ \\
+staged=$(git diff --cached --name-only -z --no-renames --diff-filter=ACDMR -- Metrics/events/ Metrics/registry/ Plan/tracker/ \\
   | tr '\\000' '\\n' | grep -v '/\\.gitkeep$' | head -n 1)
 [ -n "$staged" ] || exit 0
 
@@ -47,7 +48,7 @@ fi
 if [ -z "$bun" ]; then
   echo "exo: commit rejected. Metrics files are staged and bun is required to check them, but bun was not found." >&2
   echo "exo: install it with: curl -fsSL https://bun.sh/install | bash" >&2
-  echo "exo: (commits that stage no file under Metrics/events/ or Metrics/registry/ do not need bun)" >&2
+  echo "exo: (commits that stage no file under Metrics/events/, Metrics/registry/ or Plan/tracker/ do not need bun)" >&2
   exit 1
 fi
 

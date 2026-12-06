@@ -252,7 +252,7 @@ is_icloud_artefact() {
 	dir=""
 	case $p in */*) dir="${p%/*}/" ;; esac
 	case $base in .?*.icloud) return 0 ;; esac
-	case $p in Metrics/*) case $base in *' '*) return 0 ;; esac ;; esac
+	case $p in Metrics/* | Plan/tracker/*) case $base in *' '*) return 0 ;; esac ;; esac
 	if [[ $base =~ $ICLOUD_COPY_RE ]]; then
 		stem=${BASH_REMATCH[1]}
 		num=${BASH_REMATCH[2]}

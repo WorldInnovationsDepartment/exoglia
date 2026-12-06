@@ -127,6 +127,50 @@ export function textWidth(text: string, p: Palette, doc: Document | null): numbe
   return estimateTextWidth(text, p.fontSize);
 }
 
+export type Measure = (text: string, px: number, weight: number) => number;
+
+/**
+ * Text width in px for the Map's mind map, in `el`'s computed font family at a given size and
+ * weight, measured on a canvas. Without a canvas or a computed family (a headless run) the width is
+ * estimated at 0.55 em a character, so a layout still comes out the same every time.
+ */
+export function textMeasurer(el: HTMLElement): Measure {
+  const doc = el.ownerDocument;
+  let family = "";
+  try {
+    family = (doc.defaultView?.getComputedStyle(el).getPropertyValue("font-family") ?? "").trim();
+  } catch {
+    family = "";
+  }
+  let ctx: CanvasRenderingContext2D | null = null;
+  if (family) {
+    try {
+      ctx = (doc.createElement("canvas").getContext("2d") as CanvasRenderingContext2D | null) ?? null;
+    } catch {
+      ctx = null;
+    }
+  }
+  const cache = new Map<string, number>();
+  return (text, px, weight) => {
+    const key = `${px}\u0000${weight}\u0000${text}`;
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    let w = Math.ceil(text.length * px * 0.55);
+    if (ctx) {
+      try {
+        ctx.font = `${weight} ${px}px ${family}`;
+        const m = ctx.measureText(text).width;
+        if (Number.isFinite(m) && m > 0) w = m * 1.03;
+      } catch {
+        /* keep the estimate */
+      }
+    }
+    if (cache.size > 4000) cache.clear();
+    cache.set(key, w);
+    return w;
+  };
+}
+
 /**
  * The ECharts theme: everything that is not data (text, axes, gridlines, legend). Reapplied with
  * `setTheme` on a theme change. Data colours (bars, lines, slices) are in the option.

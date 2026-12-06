@@ -10,6 +10,7 @@ import { DEFAULT_ROW_LIMIT, formatMarkdownTable, rowsToObjects, runQuery } from 
 import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { loadVault, openDb, readerWarning } from "../store.ts";
+import { planRowsIfNamed } from "../plan-cli.ts";
 
 /** Default and environment names of the supervision limits. */
 export const DEFAULT_TIMEOUT_SECONDS = 10;
@@ -157,7 +158,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
 async function runWorker(ctx: Context, sql: string, limit: number): Promise<number> {
   const vault = loadVault(ctx.root);
   reportProblems(ctx, vault.problems);
-  const db = await openDb(vault);
+  const db = await openDb(vault, await planRowsIfNamed(ctx, sql));
   try {
     // The tool may configure the connection; the validator only restricts the user's SQL. Not a
     // write, so allowed under query_only. A larger allocation fails with "out of memory".

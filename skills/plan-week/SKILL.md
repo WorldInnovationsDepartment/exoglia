@@ -110,7 +110,7 @@ Run these together (all read-only) and show one compact message, dates first:
   (`exo plan projects`); GPS and personal strategies due within 14 days (`exo --json plan goals`);
   from `exo plan delegated --attention`, the tickets due in it or overdue, by name; from
   `exo --json plan delegated --by person`, the family to-dos (`source` `family`) of others due in it.
-  His own family to-dos are lines in `Plan/INBOX.md`, so they come with the tasks above.
+  His own family to-dos are lines in the Family project's inbox, so they come with the inboxes above.
 - **The month**: `exo plan month`, its open rocks. When the month or the quarter ends in the coming
   week, say so: `/plan-month` (and `/plan-quarter`) belong to the last Sunday.
 - **Gaps**: from `exo --json plan check`, the blind spots `project-idle`, `strategy-idle`,
