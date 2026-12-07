@@ -1,0 +1,34 @@
+{
+  "brand": "exoglia",
+  "tagline": "The mind decides. The exoglia keeps it there.",
+  "brief": "One platform for running a life: an Obsidian vault, agents and skills, a metrics log and a plan from vision to this week. Exo + glia: the support cells that never fire but keep the neurons that do. Greg Egan's exoself: nonconscious software outside a mind that keeps its parameters where the mind set them.",
+  "adjectives": ["quiet", "constant", "supportive", "digital-material"],
+  "criteria": "A sibling of Sendcast and [~]: a wordmark built from a digital material, one rule and one exception, dark ground and one signal colour, a mark that behaves. Works at 16 px and in one colour.",
+  "mockups": ["readme", "terminal", "app-icon", "favicon-tab", "website", "sticker"],
+  "brand_color": "#FF9D33",
+  "tile_color": "#0E0F12",
+  "greyscale": false,
+  "final": true,
+  "designer": "Exoglia",
+  "concepts": [
+    {
+      "name": "Halftone",
+      "symbol": "../svg/exoglia-symbol-on-light.svg",
+      "lockup": "../svg/exoglia-wordmark-on-light.svg",
+      "avatar": "../svg/exoglia-app-icon-on-dark.svg",
+      "symbol_on_tile": "../svg/exoglia-symbol-on-dark.svg",
+      "symbol_on_dark": "../svg/exoglia-symbol-on-dark.svg",
+      "lockup_on_dark": "../svg/exoglia-wordmark-on-dark.svg",
+      "lockup_on_tile": "../svg/exoglia-wordmark-on-dark.svg",
+      "idea": "The word runs half-lit, like glia: it never fires. The one solid cell is the dot of the i, in amber: the mind.",
+      "rationale": [
+        "Material, not pictogram: a 29 × 9 pixel grid, every cell a 2 × 2 checker",
+        "One rule, one exception: everything half-lit, only the i's dot solid",
+        "Behaves: the checker shimmers, the dot never moves",
+        "Icon = the i of the wordmark, 3 cells wide; a 16 px cut drawn pixel by pixel"
+      ]
+    }
+  ],
+  "recommendation": "Halftone with the checker texture and the 3-wide i icon.",
+  "next_steps": ["Use the wordmark as the primary logo", "Ship favicon + Obsidian ribbon icon", "Animated wordmark on the site and README"]
+}
