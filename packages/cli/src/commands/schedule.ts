@@ -36,7 +36,7 @@ export const EXIT_LINE_RE = /^exo-schedule: exit (\d+) at (\S+)$/;
 
 export const REPORT_PROMPT =
   "You are running the plan skill's Sunday report conversation, unattended. Run `bun Metrics/tools/exo.js --json week report --facts`, " +
-  "compare Alex's answers in the review with the facts, and write at most six lines with " +
+  "compare the user's answers in the review with the facts, and write at most six lines with " +
   "`bun Metrics/tools/exo.js week report --write --text \"...\"`: the week in numbers with the Focus result, what he said against what happened, " +
   "what is not moving, and one question back to him. If the facts show the report is already written, do nothing. Change nothing else.";
 

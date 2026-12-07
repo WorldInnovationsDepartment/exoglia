@@ -1,7 +1,7 @@
 // The Notion client: one database of to-dos, read and written through the REST API, version
 // 2022-06-28 (its database query endpoint). The source names the properties of status, assignees,
 // due date and key; the title is the database's one title property. Notion has no watching: every
-// open to-do is followed, Alex's as `assigned`, the rest as `watched`. A to-do with several
+// open to-do is followed, the user's as `assigned`, the rest as `watched`. A to-do with several
 // assignees is held by one of them (`notionHolder`). Requests are spaced by 350 ms and a 429 is sent
 // again after the wait Notion asks for. Page contents, comments and e-mail addresses are never kept.
 

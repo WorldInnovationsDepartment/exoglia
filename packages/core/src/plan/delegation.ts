@@ -75,7 +75,7 @@ export function ticketField(t: Ticket, all: readonly Ticket[]): string {
 const circleField = (circle: string | null | undefined): string => (circle ? ` [circle:: ${circle}]` : "");
 
 /**
- * Open tickets assigned to Alex that no task line carries and that never had one (no sync record):
+ * Open tickets assigned to the user that no task line carries and that never had one (no sync record):
  * each becomes one line in its project's inbox, or in Plan/INBOX.md with its source's circle. Never into the week.
  */
 export function ownTicketLines(plan: Pick<Plan, "tracker" | "projects" | "trackers">, today: string): OwnLine[] {
@@ -120,7 +120,7 @@ function equivalent(line: TaskStatus, type: StateType): boolean {
 }
 
 export type SyncAction =
-  /** Only the line changed on Alex's own ticket: move the ticket. */
+  /** Only the line changed on the user's own ticket: move the ticket. */
   | { kind: "send"; ticket: Ticket; task: Task; want: "done" | "started" }
   /** The line follows the ticket (status and owner); `conflict` when both had changed. */
   | { kind: "line"; ticket: Ticket; task: Task; status: TaskStatus | null; owner: string | null | undefined; conflict: boolean }

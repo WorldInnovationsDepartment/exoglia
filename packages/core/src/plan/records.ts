@@ -77,7 +77,7 @@ export type ProjectRecord = Base & {
 export type NotionSettings = {
   /** The database id: 32 lower-case hexadecimal digits, without dashes. */
   database: string;
-  /** Alex's name in the workspace: his to-dos are those whose assignees include this person. */
+  /** the user's name in the workspace: their to-dos are those whose assignees include this person. */
   me: string;
   /** Property names. The title property is found by its type, since a database has exactly one. */
   properties: { status: string; assignees: string; due: string | null; key: string };
@@ -112,7 +112,7 @@ export type TrackerSource = {
 
 /**
  * Where new tickets for one person go by default: the source, and the Linear team or the Jira
- * project and issue type there. A ticket elsewhere is made only when Alex names the place.
+ * project and issue type there. A ticket elsewhere is made only when the user names the place.
  */
 export type TrackerPerson = {
   name: string;
@@ -413,7 +413,7 @@ function readNotion(item: Record<string, unknown>, bad: (message: string) => voi
   }
   const me = typeof item.me === "string" ? item.me.trim() : "";
   if (me === "" || /@/.test(me)) {
-    bad(`me must be Alex's name as the workspace shows it, got ${describe(item.me)}`);
+    bad(`me must be your name as the workspace shows it, got ${describe(item.me)}`);
     return null;
   }
   const props = item.properties;

@@ -151,7 +151,7 @@ export type Project = {
   /** Title and id of the year goal served, or null. */
   serves: string | null;
   servesId: string | null;
-  /** Null: the project is Alex's. */
+  /** Null: the project is the user's. */
   owner: Owner | null;
   delegated: boolean;
   due: string | null;

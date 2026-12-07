@@ -301,7 +301,7 @@ export async function refresh(ctx: Context, opts: { dry: boolean; max: number })
 
 /**
  * Appends own tickets' lines to their inboxes (step 4, and `exo tracker create` for a to-do of
- * Alex's), skipping a line another run added meanwhile. Returns the lines added and the tracker
+ * the user's), skipping a line another run added meanwhile. Returns the lines added and the tracker
  * records that tie each ticket to its line; the caller appends those.
  */
 export async function addOwnLines(ctx: Context, lines: readonly OwnLine[], today: string, dry: boolean): Promise<{ added: OwnLine[]; records: Unstamped[] }> {

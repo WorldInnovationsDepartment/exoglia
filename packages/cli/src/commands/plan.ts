@@ -633,7 +633,7 @@ async function set(ctx: Context, argv: string[]): Promise<number> {
     title = loaded.plan.root.title;
   } else {
     const found = findRecord(loaded.plan, ref);
-    if (found.kind === "goal") throw new UsageError(`${found.record.title} is a year goal; it lives in ${found.record.path}, which Alex edits himself`, { code: "not-a-note-record" });
+    if (found.kind === "goal") throw new UsageError(`${found.record.title} is a year goal; it lives in ${found.record.path}, which you edit yourself`, { code: "not-a-note-record" });
     path = found.record.path;
     kind = "project";
     title = found.record.title;

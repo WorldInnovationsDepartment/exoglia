@@ -393,7 +393,7 @@ export function notionStateType(group: string): StateType | null {
 }
 
 /**
- * Who holds a to-do with several assignees: Alex (`meId`) when he is among them, otherwise the
+ * Who holds a to-do with several assignees: the user (`meId`) when they are among them, otherwise the
  * first of them in alphabetical order, otherwise nobody. The log keeps one assignee per ticket.
  */
 export function notionHolder<P extends { id: string; name: string }>(assignees: readonly P[], meId: string | null): P | null {

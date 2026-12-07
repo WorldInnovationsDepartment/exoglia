@@ -1,5 +1,20 @@
 # Exoglia: rules for agents
 
+## No personal data, ever
+
+Exoglia is an open-source product. **Never commit personal data to this repository**: not in code,
+tests, fixtures, docs, skills, OpenSpec artifacts or commit messages. This covers real names of
+people (the user, family, colleagues, clients), companies, clients and projects, e-mail addresses,
+account names, workspace and site URLs, ticket keys and IDs from real trackers, Notion and other
+database IDs, personal values, goals, health or money details, and paths or notes from a real vault.
+
+- Examples and fixtures use made-up names (Alex Morgan, Olena Koval, Initech, Orion, Northwind) and
+  `.test` or `example.com` domains.
+- When the user's own vault, a real ticket or a conversation gives you a detail, write the general
+  rule, never the detail.
+- Before every commit, read the diff and the message for personal data. When in doubt, leave it
+  out and ask.
+
 ## Tests
 
 - **Run the full suite (`bun test`) only for a big change**, once, when all its tasks are done and

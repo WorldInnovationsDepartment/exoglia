@@ -1,4 +1,4 @@
-// `exo tracker create` and `exo tracker update` (docs/plan.md "Tickets on request"): run only on Alex's
+// `exo tracker create` and `exo tracker update` (docs/plan.md "Tickets on request"): run only on the user's
 // explicit request, after the agent showed him the draft. The assignee is resolved among the
 // tracker's users and never guessed. Every write is recorded in the tracker log, without the
 // description. A created ticket gets a trace line under its project's label in the active week.
@@ -253,7 +253,7 @@ export async function create(ctx: Context, argv: string[]): Promise<number> {
 
 /**
  * After a to-do is created in Notion: the write and the to-do's snapshot are recorded at once. A
- * to-do of Alex's gets its line in its inbox (Plan/INBOX.md, with the source's circle) in the
+ * to-do of the user's gets its line in its inbox (Plan/INBOX.md, with the source's circle) in the
  * same run; one for anyone else gets no line and shows in the Delegated view from its snapshot.
  */
 async function createdInNotion(ctx: Context, client: TrackerClient, created: { key: string; url: string }, fields: string[], assignee: Person): Promise<number> {

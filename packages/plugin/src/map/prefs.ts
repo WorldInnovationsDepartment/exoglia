@@ -1,4 +1,4 @@
-// What the Map keeps across tabs, restarts and devices (Alex, 2026-12-04: "when I close some circle it
+// What the Map keeps across tabs, restarts and devices (the user, 2026-12-04: "when I close some circle it
 // must be closed after I open the page next time", "I need ability to reorder circles", people and
 // projects too): the folded branches, the closed and opened groups, and the order he gave circles,
 // projects and people. They live in the plugin's own data file, not in a tab's state, so a new Map tab

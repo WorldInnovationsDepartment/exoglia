@@ -462,7 +462,7 @@ export function rewriteDelegated(text: string, heading: string, blocks: readonly
 /**
  * A task line brought in line with its ticket: the box follows the state (done, dropped for
  * cancelled, started, open again), `completion` and `cancelled` follow the box, and `owner` follows
- * the assignee (absent when the ticket is Alex's). Returns the line unchanged when nothing differs.
+ * the assignee (absent when the ticket is the user's). Returns the line unchanged when nothing differs.
  */
 export function syncTaskLine(raw: string, want: { status?: TaskStatus; owner?: string | null }, date: string): string {
   const c = scanCheckbox(raw);
