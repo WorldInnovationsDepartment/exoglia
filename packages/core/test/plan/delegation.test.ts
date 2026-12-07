@@ -56,7 +56,7 @@ describe("owners and people (4.8)", () => {
         ticket("AI-634", { assignee: ROMAN, watch: ["watched"] }),
       ),
     });
-    expect(p.tracker.tickets.map((t) => [t.key, t.project])).toEqual([["AI-634", null], ["TL-171", "Tally"]]);
+    expect(p.tracker.tickets.map((t) => [t.key, t.project])).toEqual([["TL-171", "Tally"], ["AI-634", null]]);
   });
 
   test("a Jira project, a Linear team and the whole workspace; the closest link wins", () => {

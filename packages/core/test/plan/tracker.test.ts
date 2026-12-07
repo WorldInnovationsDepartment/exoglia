@@ -165,8 +165,8 @@ describe("state types and signals (4.2)", () => {
       sources: ["orion", "initech"],
     });
     expect(d.sources.map((s) => [s.source, s.hours, s.stale])).toEqual([
-      ["orion", 53, true],
       ["initech", null, true],
+      ["orion", 53, true],
     ]);
   });
 });

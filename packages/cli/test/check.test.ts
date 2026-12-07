@@ -242,9 +242,9 @@ describe("exo check (full mode)", () => {
     expect(r.code).toBe(1);
     const lines = r.stdout.trim().split("\n");
     expect(lines.slice(0, -1).map((l) => l.split(" ").filter(Boolean).slice(0, 2).join(" "))).toEqual([
-      "error Metrics/events/2026-11/relay.jsonl:1",
       `error ${EV}:2`,
       `error ${EV}:3`,
+      "error Metrics/events/2026-11/relay.jsonl:1",
     ]);
     expect(lines.at(-1)).toBe("failed: 3 errors, 0 warnings, 2 files checked");
   });
