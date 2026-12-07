@@ -327,7 +327,10 @@ export function createHarness(code: string, vaultRoot: string) {
       return win.document.createElement("div");
     }
   }
-  const obsidian = { Plugin, MarkdownRenderChild, Component, ItemView, View, WorkspaceLeaf, Notice };
+  /** Icons the plugin registered with addIcon, by id. */
+  const icons = new Map<string, string>();
+  const addIcon = (id: string, svg: string) => void icons.set(id, svg);
+  const obsidian = { Plugin, MarkdownRenderChild, Component, ItemView, View, WorkspaceLeaf, Notice, addIcon };
 
   const adapterLog: AdapterLog = { list: 0, stat: 0, read: 0, paths: [] };
   const faults: Faults = { hold: null, readFails: null, writeFails: null, listFails: false };
@@ -513,6 +516,7 @@ export function createHarness(code: string, vaultRoot: string) {
     viewTypes,
     commands,
     ribbon,
+    icons,
     notices,
     opened,
     urls,

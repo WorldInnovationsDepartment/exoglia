@@ -231,7 +231,10 @@ describe("Map view (10.2)", () => {
   test("opened by command: the Strategic view, in one tab however often it is run", async () => {
     const v = vault();
     const hx = boot(v);
-    expect(hx.ribbon.map((r) => [r.icon, r.title])).toEqual([["network", "Open Exo-Map"]]);
+    expect(hx.ribbon.map((r) => [r.icon, r.title])).toEqual([["exoglia", "Open Exo-Map"]]);
+    // The ribbon icon is the logo kit's, registered before the ribbon uses it.
+    const ribbonSvg = readFileSync(resolve(PLUGIN_DIR, "../../design/logo/obsidian/exoglia-ribbon.svg"), "utf8");
+    expect(hx.icons.get("exoglia")).toBe(/<svg[^>]*>(.*)<\/svg>/s.exec(ribbonSvg)![1]!.trim());
     expect(hx.plugin.debug.planStore()).toBeNull(); // nothing of the Map before it is shown
     const ctl = await openMap(hx);
     expect(ctl.root.dataset.view).toBe("strategic");

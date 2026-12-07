@@ -10,7 +10,7 @@
 // Writes: panels never write. The Map writes only its three task actions (check, add, pull into the
 // week), each on an explicit user action, through `vault.process` (design.md decision 17).
 
-import { MarkdownRenderChild, Notice, Plugin, type MarkdownPostProcessorContext, type TAbstractFile, type TFile } from "obsidian";
+import { addIcon, MarkdownRenderChild, Notice, Plugin, type MarkdownPostProcessorContext, type TAbstractFile, type TFile } from "obsidian";
 import { isSearchedNotePath, isTrackerLogPath, panelToday, parseFrontMatter, planRows, type PanelRun, type PlanRows } from "@exoglia/core";
 import { LazyEngine } from "./engine.ts";
 import { decodeUtf8, isDataPath, type VaultAdapterLike } from "./files.ts";
@@ -24,7 +24,7 @@ import { loadInlinedSqlJs } from "./wasm.ts";
 import { MapController, type MapHost } from "./map/controller.ts";
 import { PlanStore } from "./map/plan-store.ts";
 import { assignPrefs, defaultPrefs, type MapPrefs, parsePrefs } from "./map/prefs.ts";
-import { MAP_ICON, MAP_VIEW_TYPE, MapView, type MapViews } from "./map/view.ts";
+import { MAP_ICON, MAP_ICON_SVG, MAP_VIEW_TYPE, MapView, type MapViews } from "./map/view.ts";
 
 export type { ChartContext, ChartHandle, ChartOptions, ChartRenderer, DrawnChart, DrawnType } from "./renderers.ts";
 
@@ -143,6 +143,7 @@ export default class ExoDashboards extends Plugin {
       for (const m of this.maps) m.prefsChanged();
     });
     const views: MapViews = { open: (view, el, state) => this.mapOpened(view, el, state), close: (view) => this.mapClosed(view) };
+    addIcon(MAP_ICON, MAP_ICON_SVG);
     this.registerView(MAP_VIEW_TYPE, (leaf) => new MapView(leaf, views));
     this.addCommand({ id: "open-map", name: "Open Exo-Map", callback: () => void this.openMap() });
     this.addRibbonIcon(MAP_ICON, "Open Exo-Map", () => void this.openMap());
