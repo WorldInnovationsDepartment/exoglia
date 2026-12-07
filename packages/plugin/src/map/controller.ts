@@ -12,7 +12,7 @@ import { type Move, Reorder } from "./reorder.ts";
 import { type Horizon, MAX_BACK, type MapState, type NodeRef, type Place, VIEWS, type ViewName } from "./state.ts";
 import { cachedLayout } from "./tree.ts";
 import { el, glyph, stateGlyph } from "./ui.ts";
-import { type Crumb, delegated, type Drawn, nodePage, operational, strategic, type ViewCtx, weekSteps } from "./views.ts";
+import { type Crumb, delegated, type Drawn, inbox, inboxTasks, nodePage, operational, strategic, type ViewCtx, weekSteps } from "./views.ts";
 
 export interface MapHost {
   store: PlanStore;
@@ -31,8 +31,8 @@ export interface MapHost {
   measure(el: HTMLElement): Measure;
 }
 
-const VIEW_LABEL: Record<ViewName, string> = { strategic: "Strategic", operational: "Operational", delegated: "Delegated" };
-const ACTIONABLE = "[data-check],[data-pull],[data-fold],[data-ref],[data-src],[data-url],[data-view],[data-horizon],[data-by],[data-attention],[data-attention-go],[data-act],[data-crumb],[data-week]";
+const VIEW_LABEL: Record<ViewName, string> = { strategic: "Strategic", operational: "Operational", delegated: "Delegated", inbox: "Inbox" };
+const ACTIONABLE = "[data-check],[data-pull],[data-fold],[data-ref],[data-src],[data-url],[data-view],[data-horizon],[data-by],[data-inbox-by],[data-attention],[data-attention-go],[data-act],[data-crumb],[data-week]";
 
 export class MapController {
   state: MapState;
@@ -88,7 +88,8 @@ export class MapController {
     container.classList.add("exo-map-host");
     this.measureFn = host.measure(container);
     this.seg = el(doc, "nav", { class: "seg", "aria-label": "Views" });
-    for (const [i, v] of VIEWS.entries()) this.seg.append(el(doc, "button", { type: "button", "data-view": v }, VIEW_LABEL[v], " ", el(doc, "kbd", {}, String(i + 1))));
+    for (const [i, v] of VIEWS.entries())
+      this.seg.append(el(doc, "button", { type: "button", "data-view": v }, VIEW_LABEL[v], v === "inbox" ? el(doc, "span", { class: "n", "data-count": "" }) : null, " ", el(doc, "kbd", {}, String(i + 1))));
     this.trail = el(doc, "ol", { class: "trail" });
     this.filter = el(doc, "input", { type: "search", name: "filter", placeholder: "Filter", autocomplete: "off", spellcheck: "false" });
     this.filter.value = state.filter;
@@ -273,7 +274,10 @@ export class MapController {
     const top = scroller?.scrollTop ?? 0;
     const page = pageOf(s);
     if (this.shown !== null && this.shown !== page) this.scrolls.set(this.shown, top);
-    const d: Drawn = s.node ? nodePage(c) : s.view === "operational" ? operational(c) : s.view === "delegated" ? delegated(c) : strategic(c);
+    const d: Drawn = s.node ? nodePage(c) : s.view === "operational" ? operational(c) : s.view === "delegated" ? delegated(c) : s.view === "inbox" ? inbox(c) : strategic(c);
+    // The Inbox tab names how many tasks wait (change add-map-inbox-view, decision 8).
+    const n = this.seg.querySelector<HTMLElement>("[data-count]");
+    if (n) n.textContent = this.model ? ` ${inboxTasks(this.model.plan).length}` : "";
     for (const b of this.seg.querySelectorAll<HTMLElement>("[data-view]")) {
       if (b.dataset.view === s.view && s.node === null) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
@@ -442,6 +446,8 @@ export class MapController {
       return;
     }
     if (!id) return;
+    // A group the filter opened is not the user's fold: opening it is not saved (change add-map-inbox-view).
+    if (d.dataset.auto !== undefined && d.open) return;
     const closed = new Set(s.closed);
     const opened = new Set(s.opened);
     if (d.open) {
@@ -514,6 +520,9 @@ export class MapController {
       this.changed(false);
     } else if (d.by !== undefined) {
       this.state.by = d.by as MapState["by"];
+      this.changed(false);
+    } else if (d.inboxBy !== undefined) {
+      this.state.inboxBy = d.inboxBy as MapState["inboxBy"];
       this.changed(false);
     } else if (d.attention !== undefined) {
       this.state.attention = !this.state.attention;
@@ -675,6 +684,7 @@ export class MapController {
       case "1":
       case "2":
       case "3":
+      case "4":
         this.go({ view: VIEWS[Number(e.key) - 1]!, node: null });
         break;
       case "Escape":

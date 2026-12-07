@@ -19,6 +19,7 @@ import { MetricsStore } from "../src/store.ts";
 import { renderTable } from "../src/table.ts";
 import { renderValues } from "../src/values.ts";
 import { diskAdapter } from "./harness.ts";
+import { defaultState, parseState, VIEWS } from "../src/map/state.ts";
 
 const PLUGIN = resolve(import.meta.dir, "..");
 const ROOT = resolve(PLUGIN, "..", "..");
@@ -321,5 +322,20 @@ describe("theme tokens", () => {
       expect({ f, colour: /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|\boklch\(|\bcolor-mix\(/.test(src), font }).toEqual({ f, colour: false, font: false });
     }
     expect(checked).toBeGreaterThanOrEqual(26); // the renderers and the Map are covered too
+  });
+});
+
+describe("Map state: the Inbox view (change add-map-inbox-view 2.1)", () => {
+  test("the Inbox view is the fourth view, and its grouping defaults to circle", () => {
+    expect(VIEWS).toEqual(["strategic", "operational", "delegated", "inbox"]);
+    expect(defaultState().inboxBy).toBe("circle");
+  });
+
+  test("an unknown grouping parses to circle, and a saved Inbox view grouped by project parses back unchanged", () => {
+    expect(parseState({ inboxBy: "person" }).inboxBy).toBe("circle");
+    expect(parseState({ inboxBy: 3 }).inboxBy).toBe("circle");
+    const saved = { ...defaultState(), view: "inbox", inboxBy: "project", by: "state" };
+    const back = parseState(JSON.parse(JSON.stringify(saved)));
+    expect(back).toMatchObject({ view: "inbox", inboxBy: "project", by: "state" });
   });
 });

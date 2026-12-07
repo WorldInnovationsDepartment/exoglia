@@ -4,10 +4,13 @@
 
 import { DELEGATED_BY, type DelegatedBy } from "@exoglia/core";
 
-export const VIEWS = ["strategic", "operational", "delegated"] as const;
+export const VIEWS = ["strategic", "operational", "delegated", "inbox"] as const;
 export type ViewName = (typeof VIEWS)[number];
 export const HORIZONS = ["year", "quarter", "month"] as const;
 export type Horizon = (typeof HORIZONS)[number];
+/** How the Inbox view lists the inbox tasks (change add-map-inbox-view). */
+export const INBOX_BY = ["circle", "project", "age"] as const;
+export type InboxBy = (typeof INBOX_BY)[number];
 
 /**
  * A plan element, as a stable reference: `circle:<name>`, `goal:<id>`, `strategy:<goal id>|<text>`,
@@ -27,6 +30,8 @@ export type MapState = {
   node: NodeRef | null;
   horizon: Horizon;
   by: DelegatedBy;
+  /** The Inbox view's grouping; separate from `by`, so one view never changes the other. */
+  inboxBy: InboxBy;
   attention: boolean;
   filter: string;
   /** Mind-map nodes whose branches are folded. */
@@ -46,7 +51,7 @@ export type MapState = {
 export const MAX_BACK = 50;
 
 export function defaultState(): MapState {
-  return { view: "strategic", node: null, horizon: "year", by: "person", attention: false, filter: "", folded: [], selected: null, back: [], layout: null, closed: [], opened: [], blindOpen: false };
+  return { view: "strategic", node: null, horizon: "year", by: "person", inboxBy: "circle", attention: false, filter: "", folded: [], selected: null, back: [], layout: null, closed: [], opened: [], blindOpen: false };
 }
 
 const strings = (v: unknown, max = 500): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(-max) : []);
@@ -74,6 +79,7 @@ export function parseState(raw: unknown): MapState {
     node: str(o.node),
     horizon: oneOf(HORIZONS, o.horizon, d.horizon),
     by: oneOf<DelegatedBy>(DELEGATED_BY, o.by, d.by),
+    inboxBy: oneOf<InboxBy>(INBOX_BY, o.inboxBy, d.inboxBy),
     attention: o.attention === true,
     filter: typeof o.filter === "string" ? o.filter : "",
     folded: strings(o.folded),

@@ -841,6 +841,11 @@
 .exo-map .row.person .end .g { width: 14px; height: 14px; }
 .exo-map .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--exo-space-sm); margin-bottom: var(--exo-space-md); }
 .exo-map .toolbar .fresh { margin-left: auto; }
+/* The Inbox view and the inbox line of the week (change add-map-inbox-view). */
+.exo-map .inbox-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--exo-space-xs); margin: var(--exo-space-xs) 0 0; color: var(--exo-text-muted); font-size: var(--exo-size-meta); }
+.exo-map .inbox-circle { margin-bottom: var(--exo-space-md); }
+.exo-map .in-week { display: inline-flex; align-items: center; gap: var(--exo-space-2xs); }
+.exo-map .seg [data-count] { color: var(--exo-text-muted); font-variant-numeric: tabular-nums; }
 
 /* ---- Map blind spots ---------------------------------------------------------------------------- */
 .exo-map .panel-h {

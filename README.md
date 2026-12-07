@@ -242,15 +242,18 @@ How it behaves:
 
 ### The Map
 
-The command **Open Exo-Map** (and the ribbon icon) opens one tab, Exo-Map, with three views of the plan that
+The command **Open Exo-Map** (and the ribbon icon) opens one tab, Exo-Map, with four views of the plan that
 `exo plan` reads: **Strategic**, a mind map from the vision through the circles and this year's
 goals to the projects and this week's tasks, with a quarter and a month horizon that show
 commitments and rocks instead; **Operational**, the quarter, the month, the week's tasks by label
-and today; **Delegated**, tickets held by others by person, project or state. Every circle, goal,
+and today, with a line that counts what waits in the inboxes; **Delegated**, tickets held by others
+by person, project or state; **Inbox**, every open task of every project's inbox and of
+`Plan/INBOX.md`, by circle, by project or oldest first, each project's inbox a folded group with its
+count and oldest age, and every row ready to pull into the week. Every circle, goal,
 strategy, commitment, project and task has a node page with its chain up to the circle. A
 **Blind spots** panel lists goals with nothing this quarter, projects that serve nothing or did not
 move, strategies past due and stalled tickets. Everything works from the keyboard (`j`/`k`, `←`/`→`
-along the cascade, `x` checks, `o` opens the source, `p` pulls, `n` adds, `/` filters, `1`-`3`
+along the cascade, `x` checks, `o` opens the source, `p` pulls, `n` adds, `/` filters, `1`-`4`
 switch views, `Backspace` goes back).
 
 - **Same plan as `exo plan`.** `src/map/plan-store.ts` finds plan notes through the metadata cache,
@@ -278,7 +281,8 @@ the drawn SVG (bars, gaps, goal line, current period, selection readout, theme c
 query, resize, disposal, heatmap cells). `charts.test.ts` covers the pure chart code (ticks, label
 thinning, gaps, heatmap steps, colour normalisation, option building) and both renderers in
 happy-dom. `map.test.ts` loads the built plugin on a copy of `fixtures/vault-plan`, compares the
-Map's plan with the CLI's and its Delegated groups with `exo plan delegated --json`, runs the spec's
+Map's plan with the CLI's, its Delegated groups with `exo plan delegated --json` and its Inbox view
+with `exo plan tasks --place inbox --json`, runs the spec's
 scenarios (views, node pages, blind spots, keyboard, loading and error states) and checks that each
 task action leaves the notes exactly as the matching `exo task` command does, that a failed or
 refused write changes nothing, and that a day of looking writes nothing. None of them can show real

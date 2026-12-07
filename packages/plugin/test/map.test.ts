@@ -1412,3 +1412,251 @@ describe("safe start (10.7)", () => {
     plan.close();
   });
 });
+
+// --- the Inbox view (change add-map-inbox-view) -------------------------------------------------------
+// The fixture's inboxes on 2026-11-24: Garden 3 (one a subtask), Choir 1, Pottery 1, Thesis 2, and two
+// lines of Plan/INBOX.md without a project (one under the circle label Finances): 9 tasks in 5 inboxes.
+
+describe("Inbox view (add-map-inbox-view)", () => {
+  const groups = (ctl: any): HTMLDetailsElement[] => all(ctl, "details.group[data-group^='inboxv:']") as HTMLDetailsElement[];
+  const groupNamed = (ctl: any, name: string): HTMLDetailsElement | undefined => groups(ctl).find((g) => txt(g.querySelector(".group-h .name")) === name);
+  const rowTexts = (x: Element): string[] => [...x.querySelectorAll("li.row a.t")].map((a) => txt(a));
+  const toggle = (hx: Harness, d: HTMLDetailsElement, open: boolean): void => {
+    d.open = open;
+    d.dispatchEvent(new hx.win.Event("toggle") as unknown as Event);
+  };
+  async function inboxOn(v: TestVault, o: { width?: number } = {}): Promise<{ hx: Harness; ctl: any }> {
+    const hx = boot(v, o);
+    const ctl = await openMap(hx);
+    click(withAttr(ctl, "data-view", "inbox")!);
+    expect(ctl.root.dataset.view).toBe("inbox");
+    return { hx, ctl };
+  }
+  /** Appends task lines to a note of the vault copy (the fixture itself stays as the other tests know it). */
+  const append = (v: TestVault, path: string, lines: string[]): void => v.write(path, `${v.read(path).replace(/\n*$/, "\n")}${lines.join("\n")}\n`);
+
+  test("2.2 the Inbox tab and the key 4 open the view, and the tab names how many tasks wait", async () => {
+    const hx = boot(vault());
+    const ctl = await openMap(hx);
+    const tab = withAttr(ctl, "data-view", "inbox")!;
+    expect(txt(tab)).toBe("Inbox 9 4");
+    press(hx, ctl, "4");
+    expect(ctl.root.dataset.view).toBe("inbox");
+    expect(tab.getAttribute("aria-current")).toBe("page");
+    press(hx, ctl, "1");
+    click(tab);
+    expect(ctl.state.view).toBe("inbox");
+  });
+
+  test("3.1 all inboxes in one place, and an empty state when every inbox is empty", async () => {
+    const { ctl } = await inboxOn(vault());
+    expect(txt(one(ctl, ".region-head h1"))).toBe("Inbox");
+    expect(txt(one(ctl, ".region-head .muted"))).toBe("9 tasks in 5 inboxes");
+    expect(groups(ctl).map((g) => txt(g.querySelector(".name")))).toEqual(["Thesis", "Garden", "Choir", "Pottery", "Unsorted"]);
+    expect(groups(ctl).reduce((n, g) => n + Number(txt(g.querySelector(".group-h .n"))), 0)).toBe(9);
+
+    const v = vault();
+    for (const path of ["Plan/INBOX.md", "Projects/Garden/INBOX.md", "Projects/Hobbies/INBOX.md", "Projects/Hobbies/Pottery inbox.md", "Projects/Thesis/INBOX.md"])
+      v.write(path, v.read(path).replace(/^\s*- \[ \].*\n/gm, ""));
+    const { ctl: empty } = await inboxOn(v);
+    expect(txt(one(empty, ".empty h2"))).toBe("Every inbox is empty");
+    expect(one(empty, ".empty [data-act=add]")).not.toBeNull();
+    expect(txt(withAttr(empty, "data-view", "inbox"))).toBe("Inbox 0 4");
+  });
+
+  test("3.2 the grouping control sets the Inbox grouping and leaves the Delegated one alone", async () => {
+    const { ctl } = await inboxOn(vault());
+    ctl.state.by = "state";
+    for (const b of ["project", "age", "circle"]) {
+      click(withAttr(ctl, "data-inbox-by", b)!);
+      expect(ctl.state.inboxBy).toBe(b);
+      expect(withAttr(ctl, "data-inbox-by", b)!.getAttribute("aria-pressed")).toBe("true");
+    }
+    expect(ctl.state.by).toBe("state");
+  });
+
+  test("3.3 by circle: projects under their circles, Unsorted last; a labelled line of the plan inbox joins its project", async () => {
+    const v = vault();
+    append(v, "Plan/INBOX.md", ["", "### Garden", "- [ ] mulch the beds [created:: 2026-11-20]"]);
+    const { ctl } = await inboxOn(v);
+    const sections = all(ctl, "section.inbox-circle").map((s) => [txt(s.querySelector("h2")), [...s.querySelectorAll("details.group .group-h .name")].map((n) => txt(n))]);
+    expect(sections).toEqual([
+      ["Job", ["Thesis"]],
+      ["Personal life", ["Garden", "Choir", "Pottery"]],
+      ["Unsorted", ["Unsorted"]],
+    ]);
+    const garden = groupNamed(ctl, "Garden")!;
+    expect(txt(garden.querySelector(".group-h .n"))).toBe("4");
+    expect(rowTexts(garden)).toContain("mulch the beds");
+    const unsorted = groupNamed(ctl, "Unsorted")!;
+    expect(rowTexts(unsorted)).toEqual(["replace the bulb in the hallway", "compare two insurance offers"]);
+    // A line under a circle label has no project: it waits in Unsorted and names its circle.
+    expect(txt([...unsorted.querySelectorAll("li.row")].find((r) => txt(r).includes("insurance"))!.querySelector(".chip"))).toBe("Finances");
+  });
+
+  test("3.4 a group starts folded; opened, a large inbox shows 8 rows and one row for the rest; the page's own fold is untouched", async () => {
+    const v = vault();
+    append(v, "Projects/Hobbies/INBOX.md", Array.from({ length: 10 }, (_, i) => `- [ ] carol ${i + 1} [created:: 2026-11-2${i % 3}]`));
+    const { hx, ctl } = await inboxOn(v);
+    const choir = groupNamed(ctl, "Choir")!;
+    expect(choir.open).toBe(false);
+    toggle(hx, choir, true);
+    expect(ctl.state.opened).toContain("inboxv:Projects/Hobbies/Choir.md");
+    expect(ctl.state.opened.some((x: string) => x.startsWith("inbox:"))).toBe(false);
+    const g = groupNamed(ctl, "Choir")!;
+    expect(txt(g.querySelector(".group-h .n"))).toBe("11");
+    const top = [...g.querySelectorAll(":scope > ul.rows > li.row")];
+    expect(top.length).toBe(8);
+    expect(txt(g.querySelector(":scope > ul.rows > li.fold-row summary .t"))).toBe("3 more");
+    // Header: name, status, count, oldest age, and the week mark only for a project with tasks this week.
+    const pottery = groupNamed(ctl, "Pottery")!;
+    expect(txt(pottery.querySelector(".group-h .chip"))).toBe("someday");
+    expect(pottery.querySelector(".in-week")).toBeNull();
+    const thesis = groupNamed(ctl, "Thesis")!;
+    expect(txt(thesis.querySelector(".in-week"))).toContain("this week");
+    expect(thesis.querySelector(".in-week svg, .in-week [aria-label]")).not.toBeNull();
+    expect(txt(thesis.querySelector(".group-h .sum"))).toContain("oldest 50d");
+  });
+
+  test("3.5 oldest first: by age, each row naming its project, unknown ages last", async () => {
+    const { ctl } = await inboxOn(vault());
+    click(withAttr(ctl, "data-inbox-by", "age")!);
+    const list = all(ctl, "main.region ul.rows > li.row");
+    expect(list.map((r) => txt(r.querySelector("a.t")))).toEqual([
+      "reread the methods chapter",
+      "build raised beds",
+      "get the act signed by the department",
+      "find the sheet music for the Christmas concert",
+      "replace the bulb in the hallway",
+      "compare two insurance offers",
+      "buy boards",
+      "water the thujas in winter",
+      "try the wheel class",
+    ]);
+    expect(txt(list[0]!.querySelector(".chip"))).toBe("Thesis");
+    expect(txt(list[4]!.querySelector(".chip"))).toBe("Unsorted");
+    expect(txt(list[0]!.querySelector(".days"))).toBe("50d");
+  });
+
+  test("3.6 the filter matches text, ticket, project and owner, opens the groups it hits, and saves no fold", async () => {
+    const { hx, ctl } = await inboxOn(vault());
+    ctl.applyFilter("thujas");
+    expect(groups(ctl).map((g) => txt(g.querySelector(".name")))).toEqual(["Garden"]);
+    const g = groupNamed(ctl, "Garden")!;
+    expect(g.open).toBe(true);
+    g.dispatchEvent(new hx.win.Event("toggle") as unknown as Event);
+    expect(ctl.state.opened).not.toContain("inboxv:Projects/Garden/Garden.md");
+    expect(txt(one(ctl, ".toolbar .muted"))).toBe("1 of 9 match");
+    ctl.applyFilter("pottery");
+    expect(rowTexts(groupNamed(ctl, "Pottery")!)).toEqual(["try the wheel class"]);
+    ctl.applyFilter("nothing like this");
+    expect(txt(one(ctl, ".inline-empty"))).toBe("No inbox task holds “nothing like this”.");
+    ctl.applyFilter("");
+    expect(groups(ctl).every((x) => !x.open)).toBe(true);
+  });
+
+  test("4.1 a row carries its ticket, owner, due date (marked when past), age and the three actions", async () => {
+    const v = vault();
+    append(v, "Projects/Thesis/INBOX.md", ["- [ ] send the draft to the reviewer [ticket:: TH-7] [owner:: Ada North] [due:: 2026-11-20] [created:: 2026-11-10]"]);
+    const { ctl } = await inboxOn(v);
+    ctl.applyFilter("TH-7");
+    const r = all(ctl, "li.row").find((x) => txt(x).includes("send the draft"))!;
+    expect(txt(r.querySelector(".key"))).toBe("TH-7");
+    expect(txt(r)).toContain("Ada North");
+    expect(r.querySelector(".sig.late [aria-label='Overdue']") ?? r.querySelector(".sig.late")).not.toBeNull();
+    expect(txt(r.querySelector(".sig.late"))).toContain("overdue 4d");
+    expect(txt(r.querySelector(".days"))).toBe("14d");
+    expect(r.querySelector("[data-pull]")).not.toBeNull();
+    expect(r.querySelector("[data-check]")).not.toBeNull();
+    expect(r.querySelector("[data-ref]")).not.toBeNull();
+  });
+
+  test("4.2 pulled from the Inbox view: the line leaves its inbox for the week as `exo task move --week` writes it; a failed write brings the row back", async () => {
+    const v = vault();
+    const { hx, ctl } = await inboxOn(v);
+    toggle(hx, groupNamed(ctl, "Garden")!, true);
+    const pull = all(ctl, "[data-pull]").find((x) => x.dataset.pull!.endsWith("|Projects/Garden/INBOX.md|water the thujas in winter"))!;
+    click(pull);
+    await until(() => !v.read("Projects/Garden/INBOX.md").includes("water the thujas in winter"), "the line leaves the inbox");
+    await idle(ctl);
+    expect(txt(groupNamed(ctl, "Garden")!.querySelector(".group-h .n"))).toBe("2");
+    const cli = vault();
+    const r = await cli.exo(["task", "move", await handleOf(cli, "water the thujas in winter"), "--week"], { env: { EXO_NOW: NOW } });
+    expect(r.code).toBe(0);
+    expect(v.read("Projects/Garden/INBOX.md")).toBe(cli.read("Projects/Garden/INBOX.md"));
+    expect(v.read(W48)).toBe(cli.read(W48));
+
+    // A write that fails: the row comes back with the message.
+    const v2 = vault();
+    const { hx: hx2, ctl: ctl2 } = await inboxOn(v2);
+    toggle(hx2, groupNamed(ctl2, "Thesis")!, true);
+    hx2.faults.writeFails = (p) => p === "Projects/Thesis/INBOX.md";
+    const before = v2.read("Projects/Thesis/INBOX.md");
+    click(all(ctl2, "[data-pull]").find((x) => x.dataset.pull!.endsWith("|reread the methods chapter"))!);
+    await until(() => hx2.notices.length > 0, "the failure is reported");
+    await idle(ctl2);
+    const back = all(ctl2, "li.row").find((x) => txt(x).includes("reread the methods chapter"))!;
+    expect(back).toBeDefined();
+    expect(txt(back.querySelector(".row-error"))).toContain("Not saved: EPERM");
+    expect(v2.read("Projects/Thesis/INBOX.md")).toBe(before);
+  });
+
+  test("4.3 walked from the keyboard: 4 opens it, a group opens, a task is pulled with p", async () => {
+    const v = vault();
+    const hx = boot(v);
+    const ctl = await openMap(hx);
+    press(hx, ctl, "4");
+    expect(ctl.root.dataset.view).toBe("inbox");
+    focused(hx, ctl);
+    let steps = 0;
+    let at = focused(hx, ctl);
+    while (!(at.tagName === "SUMMARY" && groupOf(at)?.dataset.group === "inboxv:Projects/Hobbies/Choir.md")) {
+      press(hx, ctl, "ArrowDown");
+      at = focused(hx, ctl);
+      if (++steps > 40) throw new Error("the Choir group was not reached");
+    }
+    press(hx, ctl, "ArrowRight");
+    await until(() => groupNamed(ctl, "Choir")!.open, "the group opens");
+    press(hx, ctl, "ArrowDown");
+    at = focused(hx, ctl);
+    expect(txt(at.closest("li"))).toContain("find the sheet music for the Christmas concert");
+    press(hx, ctl, "p");
+    await until(() => !v.read("Projects/Hobbies/INBOX.md").includes("find the sheet music"), "the task is pulled");
+  });
+
+  test("5.1 the active week says how many tasks wait and leads to the Inbox view; a past week does not", async () => {
+    const hx = boot(vault());
+    const ctl = await openMap(hx);
+    click(withAttr(ctl, "data-view", "operational")!);
+    const line = one(ctl, ".inbox-line")!;
+    expect(txt(line.querySelector("span"))).toBe("9 tasks wait in 5 inboxes");
+    expect(txt(line.querySelector("button"))).toBe("Open Inbox 4");
+    expect(line.querySelector(".row")).toBeNull();
+    ctl.stepWeek(-1);
+    expect(one(ctl, ".inbox-line")).toBeNull();
+    ctl.stepWeek(1);
+    click(one(ctl, ".inbox-line [data-view=inbox]")!);
+    expect(ctl.root.dataset.view).toBe("inbox");
+  });
+
+  test("6.1 the same tasks and counts as `exo plan tasks --place inbox`", async () => {
+    const v = vault();
+    const { hx, ctl } = await inboxOn(v);
+    for (const g of groups(ctl)) toggle(hx, g, true);
+    for (const f of all(ctl, "li.fold-row > details")) toggle(hx, f as HTMLDetailsElement, true);
+    const r = await v.exo(["--json", "plan", "tasks", "--place", "inbox"], { env: { EXO_NOW: NOW } });
+    const listed = (r.json as { tasks: { text: string; project: string | null }[] }).tasks;
+    const shown = all(ctl, "li.row[data-task]").map((x) => txt(x.querySelector("a.t")));
+    expect(shown.sort()).toEqual(listed.map((t) => t.text).sort());
+    const perProject = new Map<string, number>();
+    for (const t of listed) perProject.set(t.project ?? "Unsorted", (perProject.get(t.project ?? "Unsorted") ?? 0) + 1);
+    for (const g of groups(ctl)) expect(Number(txt(g.querySelector(".group-h .n")))).toBe(perProject.get(txt(g.querySelector(".group-h .name")))!);
+  });
+
+  test("6.2 at 390 px the toolbar and the groups are drawn as on a wide leaf", async () => {
+    const { ctl } = await inboxOn(vault(), { width: 390 });
+    expect(all(ctl, "[data-inbox-by]").length).toBe(3);
+    expect(groups(ctl).length).toBe(5);
+    expect(one(ctl, ".toolbar")).not.toBeNull();
+  });
+});

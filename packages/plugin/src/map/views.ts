@@ -541,6 +541,21 @@ export function operational(c: ViewCtx): Drawn {
     if (!open.length) parts.push(inlineEmpty(doc, c.state.filter ? `No open task of the week holds “${c.state.filter}”.` : "Every task of the week is closed. Pull one from an inbox, or add one."));
     if (done.length)
       parts.push(group(doc, "week:done", [el(doc, "span", { class: "name" }, "Done"), el(doc, "span", { class: "n" }, String(done.length))], rows(doc, ...done.map((t) => taskRow(doc, t, t.project ? [chip(doc, t.project)] : [], { pending: c.pending.has(refs.task(t)), error: rowErr(c, t) }))), c.state.opened.includes("week:done")));
+    // What waits in the inboxes: a count and the way to the Inbox view, never its rows (change add-map-inbox-view).
+    const waiting = inboxTasks(p);
+    if (waiting.length) {
+      const boxes = new Set(waiting.map((t) => t.projectPath ?? "")).size;
+      parts.push(
+        el(
+          doc,
+          "p",
+          { class: "inbox-line" },
+          glyph(doc, "todo"),
+          el(doc, "span", {}, `${plural(waiting.length, "task waits", "tasks wait")} in ${plural(boxes, "inbox", "inboxes")}`),
+          el(doc, "button", { class: "btn btn-quiet", type: "button", "data-view": "inbox", "data-nav": "", tabindex: "-1" }, "Open Inbox", " ", el(doc, "kbd", {}, "4")),
+        ),
+      );
+    }
     main.push(
       level(
         doc,
@@ -735,6 +750,189 @@ export function delegated(c: ViewCtx): Drawn {
         !c.state.closed.includes(`del:${by}:quiet`),
       ),
     );
+  return { main, side: null, trail, label: "Map" };
+}
+
+// --- the Inbox view (change add-map-inbox-view) ----------------------------------------------------
+
+/** Rows an opened inbox group shows before the rest fold into one "N more" row. */
+export const INBOX_PAGE = 8;
+export const UNSORTED = "Unsorted";
+
+/** The open tasks of every inbox: what `exo plan tasks --place inbox` lists (design, decision 2). */
+export function inboxTasks(p: Plan): Task[] {
+  return p.tasks.filter((t) => t.place === "inbox" && isOpen(t.status));
+}
+
+type InboxGroup = { id: string; title: string; path: string | null; status: string | null; circle: string | null; tasks: Task[] };
+
+/** One group per project, by the order given on the Map and then by size; the tasks of no project last, as Unsorted. */
+function inboxGroups(c: ViewCtx, tasks: readonly Task[]): InboxGroup[] {
+  const m = c.model!;
+  const by = new Map<string, InboxGroup>();
+  for (const t of tasks) {
+    const key = t.projectPath ?? "";
+    let g = by.get(key);
+    if (!g) {
+      const pr = t.projectPath ? m.projectByPath(t.projectPath) : undefined;
+      g = t.projectPath
+        ? { id: `inboxv:${t.projectPath}`, title: pr?.title ?? t.project ?? t.projectPath, path: t.projectPath, status: pr?.status ?? null, circle: pr?.circle ?? t.circle, tasks: [] }
+        : { id: "inboxv:unsorted", title: UNSORTED, path: null, status: null, circle: null, tasks: [] };
+      by.set(key, g);
+    }
+    g.tasks.push(t);
+  }
+  const projects = inOrder(
+    [...by.values()].filter((g) => g.path !== null).sort((a, b) => b.tasks.length - a.tasks.length),
+    c.order.project,
+    (g) => orderKey("project", g.title),
+  );
+  const unsorted = by.get("");
+  return unsorted ? [...projects, unsorted] : projects;
+}
+
+const ageOf = (d: number | null): string => (d === null ? "" : d === 0 ? "today" : `${d}d`);
+
+/** The row's end: ticket key, owner, due (marked when past), age, and the project where the list mixes them. */
+function inboxMeta(c: ViewCtx, t: Task, where: boolean): Child[] {
+  const doc = c.doc;
+  const today = c.model!.plan.today;
+  const late = t.due !== null && t.due < today;
+  return [
+    where ? chip(doc, t.project ?? (t.circle ? `${UNSORTED} · ${t.circle}` : UNSORTED)) : !t.project && t.circle ? chip(doc, t.circle) : null,
+    t.ticket ? el(doc, "span", { class: "key" }, t.ticket.key) : null,
+    t.owner ? el(doc, "span", {}, t.owner.name) : null,
+    t.due
+      ? late
+        ? el(doc, "span", { class: "sig late" }, glyph(doc, "clock", "danger", "Overdue"), el(doc, "span", { class: "lbl" }, `overdue ${daysBetween(t.due, today)}d`))
+        : el(doc, "span", {}, `due ${fmtDate(t.due, today)}`)
+      : null,
+    t.ageDays !== null ? el(doc, "span", { class: "days", title: t.ageFrom ? `waiting since ${t.ageFrom}` : null }, ageOf(t.ageDays)) : null,
+  ];
+}
+
+function inboxRow(c: ViewCtx, t: Task, sub: boolean, where = false): HTMLElement {
+  return taskRow(c.doc, t, inboxMeta(c, t, where), { pull: true, sub, pending: c.pending.has(refs.task(t)), error: rowErr(c, t) });
+}
+
+/** Each top-level task with its subtasks under it, as one cluster of rows. */
+function inboxClusters(c: ViewCtx, tasks: readonly Task[]): { rows: HTMLElement[]; n: number }[] {
+  const byParent = new Map<string, Task[]>();
+  for (const t of tasks) if (t.parent !== null) byParent.set(t.parent, [...(byParent.get(t.parent) ?? []), t]);
+  const out: { rows: HTMLElement[]; n: number }[] = [];
+  const add = (t: Task, sub: boolean, into: { rows: HTMLElement[]; n: number }): void => {
+    into.rows.push(inboxRow(c, t, sub));
+    into.n++;
+    for (const k of byParent.get(t.handle) ?? []) add(k, true, into);
+  };
+  for (const t of tasks)
+    if (t.parent === null || !tasks.some((x) => x.handle === t.parent)) {
+      const cl = { rows: [] as HTMLElement[], n: 0 };
+      add(t, t.parent !== null, cl);
+      out.push(cl);
+    }
+  return out;
+}
+
+/** A project's inbox as one group: folded until opened, open while the filter holds a match in it (not saved). */
+function inboxGroup(c: ViewCtx, g: InboxGroup, inWeek: ReadonlySet<string>): HTMLElement {
+  const doc = c.doc;
+  const ages = g.tasks.map((t) => t.ageDays).filter((d): d is number => d !== null);
+  const clusters = inboxClusters(c, g.tasks);
+  const shown = clusters.slice(0, INBOX_PAGE);
+  const rest = clusters.slice(INBOX_PAGE);
+  const restN = rest.reduce((n, x) => n + x.n, 0);
+  const moreId = `inboxv-more:${g.path ?? "unsorted"}`;
+  const head: Child[] = [
+    el(doc, "span", { class: "name" }, g.title),
+    g.path ? chip(doc, g.status ?? "maintain") : null,
+    el(doc, "span", { class: "n" }, String(g.tasks.length)),
+    el(
+      doc,
+      "span",
+      { class: "sum" },
+      g.path && inWeek.has(g.path) ? el(doc, "span", { class: "in-week" }, glyph(doc, "moved", "", "In the week"), el(doc, "span", { class: "lbl" }, " this week")) : null,
+      ages.length ? el(doc, "span", { class: "muted" }, `oldest ${ageOf(Math.max(...ages))}`) : null,
+    ),
+  ];
+  const auto = c.state.filter.trim() !== "" && !c.state.opened.includes(g.id);
+  const body = rows(
+    doc,
+    ...shown.flatMap((x) => x.rows),
+    rest.length ? foldRow(doc, moreId, glyph(doc, "todo"), `${restN} more`, rest.flatMap((x) => x.rows), null, "more", c.state.opened.includes(moreId) || auto) : null,
+  );
+  const d = group(doc, g.id, head, body, auto || c.state.opened.includes(g.id));
+  if (auto) d.dataset.auto = "";
+  return d;
+}
+
+export function inbox(c: ViewCtx): Drawn {
+  const doc = c.doc;
+  const trail = [VISION, { label: "Inbox" }];
+  if (c.model === null) {
+    const main: Child[] =
+      c.error !== null
+        ? [el(doc, "div", { class: "region-head" }, el(doc, "h1", {}, "Inbox")), ...readNotices(c)]
+        : [
+            el(doc, "div", { class: "region-head", "aria-hidden": "true" }, el(doc, "span", { class: "sk t", style: "width:90px" })),
+            status(doc, "Reading the inboxes"),
+            ...[120, 100, 132].map((w, i) => el(doc, "div", { class: "group", "aria-hidden": "true" }, el(doc, "div", { class: "group-h" }, el(doc, "span", { class: "sk t", style: `width:${w}px` })), skRows(doc, [3, 2, 4][i]!))),
+          ];
+    return { main, side: null, trail, label: "Map" };
+  }
+  const p = c.model.plan;
+  const by = c.state.inboxBy;
+  const allTasks = inboxTasks(p);
+  const allGroups = inboxGroups(c, allTasks);
+  const main: Child[] = [];
+  main.push(el(doc, "div", { class: "region-head" }, el(doc, "h1", {}, "Inbox"), allTasks.length ? el(doc, "span", { class: "muted" }, `${plural(allTasks.length, "task")} in ${plural(allGroups.length, "inbox", "inboxes")}`) : null));
+  main.push(...readNotices(c));
+  if (!allTasks.length) {
+    main.push(emptyState(doc, "todo", "Every inbox is empty", "Nothing waits in a project’s inbox or in Plan/INBOX.md. A task added without a day lands in its project’s inbox.", button(doc, "Add task", { "data-act": "add" })));
+    return { main, side: null, trail, label: "Map" };
+  }
+  const tasks = allTasks.filter((t) => matches(c, t.text, t.ticket?.key, t.project, t.owner?.name));
+  main.push(
+    el(
+      doc,
+      "div",
+      { class: "toolbar" },
+      el(doc, "div", { class: "seg", role: "group", "aria-label": "Group by" }, ...(["circle", "project", "age"] as const).map((b) => el(doc, "button", { type: "button", "data-inbox-by": b, "aria-pressed": by === b ? "true" : "false" }, b === "circle" ? "Circle" : b === "project" ? "Project" : "Oldest first"))),
+      el(doc, "span", { class: "muted" }, c.state.filter.trim() ? `${tasks.length} of ${allTasks.length} match` : `${allTasks.length} waiting`),
+    ),
+  );
+  if (!tasks.length) {
+    main.push(inlineEmpty(doc, `No inbox task holds “${c.state.filter}”.`));
+    return { main, side: null, trail, label: "Map" };
+  }
+  if (by === "age") {
+    const sorted = [...tasks].sort((a, b) => (a.ageDays === null ? 1 : 0) - (b.ageDays === null ? 1 : 0) || (b.ageDays ?? 0) - (a.ageDays ?? 0));
+    main.push(rows(doc, ...sorted.map((t) => inboxRow(c, t, false, true))));
+    return { main, side: null, trail, label: "Map" };
+  }
+  const inWeek = new Set(p.tasks.filter((t) => t.place === "week" && t.path === p.weeks.active && isOpen(t.status) && t.projectPath).map((t) => t.projectPath!));
+  const groups = inboxGroups(c, tasks);
+  if (by === "project") {
+    main.push(...groups.map((g) => inboxGroup(c, g, inWeek)));
+    return { main, side: null, trail, label: "Map" };
+  }
+  // By circle: each circle a section of its projects' groups, in the order given on the Map; Unsorted last.
+  const names = inOrder(
+    p.circles.map((x) => x.name),
+    c.order.circle,
+    (n) => orderKey("circle", n),
+  );
+  const projectGroups = groups.filter((g) => g.path !== null);
+  const sections: [string, InboxGroup[]][] = names.map((n) => [n, projectGroups.filter((g) => g.circle === n)]);
+  const loose = projectGroups.filter((g) => g.circle === null || !names.includes(g.circle));
+  if (loose.length) sections.push(["No circle", loose]);
+  for (const [name, gs] of sections) {
+    if (!gs.length) continue;
+    const n = gs.reduce((k, g) => k + g.tasks.length, 0);
+    main.push(el(doc, "section", { class: "level inbox-circle" }, levelHead(doc, name, "", `${plural(n, "task")} in ${plural(gs.length, "inbox", "inboxes")}`), ...gs.map((g) => inboxGroup(c, g, inWeek))));
+  }
+  const unsorted = groups.find((g) => g.path === null);
+  if (unsorted) main.push(el(doc, "section", { class: "level inbox-circle" }, levelHead(doc, UNSORTED, "", plural(unsorted.tasks.length, "task")), inboxGroup(c, unsorted, inWeek)));
   return { main, side: null, trail, label: "Map" };
 }
 
