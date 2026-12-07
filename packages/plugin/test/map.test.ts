@@ -1528,7 +1528,7 @@ describe("Inbox view (add-map-inbox-view)", () => {
     hx.win.addEventListener("toggle", hold as any, true);
     before.open = true; // what the click does
     ctl.onWidth(1265);
-    hx.win.removeEventListener("toggle", hold as any, true);
+    (hx.win as any).removeEventListener("toggle", hold, true);
     const after = groupNamed(ctl, "Garden")!;
     expect(after).not.toBe(before);
     expect(after.open).toBe(true);

@@ -12,3 +12,16 @@
   - a single test: `bun test <file> -t "<name pattern>"`
 - `bun run typecheck` is fast; run it after every change.
 - `bun run test:sync` only when `test/sync-sh/sync.sh` changed, and as part of the final full run.
+
+## End-to-end (the plugin in real Obsidian)
+
+- **A change under `packages/plugin/` is done only after `bun run e2e` passes on the final build.**
+  Do not tell the user it works, or that it is installed, before that. Quote the result line
+  (`e2e: N passed, 0 failed in Xs`) in the message; on a failure, say which journey and step, and
+  point to `dist/e2e-report/summary.md`.
+- It takes about 10 seconds and opens an Obsidian window (on a second display when one is
+  connected). It uses its own copy of the test vault and its own Obsidian settings under
+  `dist/e2e-run/`; it never touches the user's vaults or Obsidian.
+- The headless tests (`bun test packages/plugin`) stay the place for data and edge cases; a new
+  journey belongs in `packages/plugin/e2e/journeys.ts` when a bug could only be seen in the real app
+  (layout, scrollbars, event timing, writes through Obsidian).

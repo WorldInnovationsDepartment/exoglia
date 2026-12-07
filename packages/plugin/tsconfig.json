@@ -4,6 +4,6 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["bun"]
   },
-  "include": ["src", "test", "build.ts"],
+  "include": ["src", "test", "e2e", "build.ts"],
   "exclude": ["build", "node_modules"]
 }

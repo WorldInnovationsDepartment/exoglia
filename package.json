@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/plugin",
     "release": "bun run scripts/release.ts",
     "release:plugin": "bun run packages/plugin/build.ts",
+    "e2e": "node --experimental-strip-types --disable-warning=ExperimentalWarning packages/plugin/e2e/run.ts",
     "test:sync": "bash test/sync-sh/test-sync.sh test/sync-sh/sync.sh"
   },
   "devDependencies": {

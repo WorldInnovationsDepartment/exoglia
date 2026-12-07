@@ -178,6 +178,24 @@ inlined as base64) and writes
   notes, undoing whatever the Map's task actions changed, and leaves Obsidian's own settings in
   `.obsidian/` alone.
 
+```sh
+bun run e2e                     # every journey; bun run e2e -- --only inbox-fold for some
+```
+
+runs the plugin in the real Obsidian app (`/Applications/Obsidian.app`, or `EXO_E2E_OBSIDIAN`):
+it builds, copies `dist/exo-test-vault/` to `dist/e2e-run/vault/`, starts Obsidian with its own
+settings folder `dist/e2e-run/profile/` (updates off, the vault trusted, the newest app package the
+user's Obsidian downloaded copied in, so the run tests the same version) and drives it over the
+Chrome DevTools Protocol with `playwright-core`. "Today" is pinned to Tuesday of 2026-W48 and
+scrollbars take width, as with a mouse. The journeys: open the Map from the command palette, the
+four views by tab and key, an Inbox group kept open when opening it brings a scrollbar and the Map
+redraws, the Operational week stepper, and a pull from the Inbox that must reach the week note on
+disk. Any error the plugin throws fails its journey. A window opens for about 10 seconds, on a
+second display when one is connected (`EXO_E2E_DISPLAY=primary` keeps it on the main one); the
+user's own Obsidian can stay open. `dist/e2e-report/` holds a summary, a screenshot per journey and
+the console. It needs Node 22 (`node --experimental-strip-types`): Bun cannot hold the DevTools
+connection. Nothing outside `dist/` is written; the user's Obsidian folder is only read.
+
 The build fails when `main.js` requires anything but `obsidian`, mentions Node or Electron, or is
 larger than 2.5 MB (it is about 1.8 MB, 0.7 MB gzipped; ECharts is about 0.6 MB of that). `packages/plugin/src/generated/` is
 git-ignored.
