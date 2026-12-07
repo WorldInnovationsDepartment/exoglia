@@ -28,7 +28,7 @@ import {
   type TicketRef,
   type YearPlan,
 } from "./model.ts";
-import { NameIndex, labelText, type Resolution } from "./refs.ts";
+import { NameIndex, labelText, type Named, type Resolution } from "./refs.ts";
 import {
   DEFAULT_STALLED_DAYS,
   DEFAULT_TASKS_HEADING,
@@ -517,22 +517,7 @@ export function buildPlan(input: PlanInput): Plan {
   const tasks: Task[] = [];
 
   /** Resolves the labels in force for a task in a week or in `Plan/INBOX.md`. */
-  const resolveLabels = (
-    labels: readonly { title: string; i: number }[],
-  ): { projectPath: string | null; circle: string | null; label: string | null; unsorted: boolean; unresolved: { title: string; i: number } | null } => {
-    const innermost = labels[0] ?? null;
-    let unresolved: { title: string; i: number } | null = null;
-    for (const l of labels) {
-      const text = labelText(l.title);
-      if (normName(text) === normName(INBOX_LABEL)) return { projectPath: null, circle: null, label: labelText(innermost!.title), unsorted: true, unresolved };
-      const res = projectIndex.resolveName(l.title);
-      if (res.ok) return { projectPath: res.item.path, circle: null, label: labelText(innermost!.title), unsorted: false, unresolved };
-      const c = circleByNorm.get(normName(text));
-      if (c !== undefined) return { projectPath: null, circle: c, label: labelText(innermost!.title), unsorted: false, unresolved };
-      if (l === innermost) unresolved = l;
-    }
-    return { projectPath: null, circle: null, label: innermost === null ? null : labelText(innermost.title), unsorted: true, unresolved };
-  };
+  const resolveLabels = (labels: readonly { title: string; i: number }[]): ResolvedLabels => resolveTaskLabels(labels, projectIndex, circleByNorm);
 
   const ticketOf = (f: Fields, line: CheckboxLine): TicketRef | null => {
     if (f.ticket !== null) {
@@ -852,6 +837,33 @@ function tieTickets(tickets: Ticket[], tasks: readonly Task[], projects: readonl
     }
   }
   tickets.sort((a, b) => (a.source !== b.source ? (a.source < b.source ? -1 : 1) : compareKeys(a.key, b.key)));
+}
+
+export type ResolvedLabels = { projectPath: string | null; circle: string | null; label: string | null; unsorted: boolean; unresolved: { title: string; i: number } | null };
+
+/**
+ * The project or circle the labels in force for a task resolve to (innermost first): a label naming
+ * the inbox makes the task unsorted, then the first label naming a project or a circle wins, and a
+ * task under no such label is unsorted. Weekly notes and `Plan/INBOX.md` use it; so does the Map's
+ * listing of a past week, so its lines group as the live week's do.
+ */
+export function resolveTaskLabels(
+  labels: readonly { title: string; i: number }[],
+  projects: NameIndex<Named>,
+  circleByNorm: ReadonlyMap<string, string>,
+): ResolvedLabels {
+  const innermost = labels[0] ?? null;
+  let unresolved: { title: string; i: number } | null = null;
+  for (const l of labels) {
+    const text = labelText(l.title);
+    if (normName(text) === normName(INBOX_LABEL)) return { projectPath: null, circle: null, label: labelText(innermost!.title), unsorted: true, unresolved };
+    const res = projects.resolveName(l.title);
+    if (res.ok) return { projectPath: res.item.path, circle: null, label: labelText(innermost!.title), unsorted: false, unresolved };
+    const c = circleByNorm.get(normName(text));
+    if (c !== undefined) return { projectPath: null, circle: c, label: labelText(innermost!.title), unsorted: false, unresolved };
+    if (l === innermost) unresolved = l;
+  }
+  return { projectPath: null, circle: null, label: innermost === null ? null : labelText(innermost.title), unsorted: true, unresolved };
 }
 
 export type NoteTaskLine = { handle: string; line: number; raw: string; text: string; status: TaskStatus; parent: string | null };

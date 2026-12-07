@@ -12,7 +12,7 @@ import { type Move, Reorder } from "./reorder.ts";
 import { type Horizon, MAX_BACK, type MapState, type NodeRef, type Place, VIEWS, type ViewName } from "./state.ts";
 import { cachedLayout } from "./tree.ts";
 import { el, glyph, stateGlyph } from "./ui.ts";
-import { type Crumb, delegated, type Drawn, nodePage, operational, strategic, type ViewCtx } from "./views.ts";
+import { type Crumb, delegated, type Drawn, nodePage, operational, strategic, type ViewCtx, weekSteps } from "./views.ts";
 
 export interface MapHost {
   store: PlanStore;
@@ -32,10 +32,16 @@ export interface MapHost {
 }
 
 const VIEW_LABEL: Record<ViewName, string> = { strategic: "Strategic", operational: "Operational", delegated: "Delegated" };
-const ACTIONABLE = "[data-check],[data-pull],[data-fold],[data-ref],[data-src],[data-url],[data-view],[data-horizon],[data-by],[data-attention],[data-attention-go],[data-act],[data-crumb]";
+const ACTIONABLE = "[data-check],[data-pull],[data-fold],[data-ref],[data-src],[data-url],[data-view],[data-horizon],[data-by],[data-attention],[data-attention-go],[data-act],[data-crumb],[data-week]";
 
 export class MapController {
   state: MapState;
+  /**
+   * The weekly note the Operational view shows in place of the active one, or null for the active week.
+   * It lives here, not in the state Obsidian saves, so the Map always opens on the active week (spec
+   * "The Map opens on the active week").
+   */
+  week: string | null = null;
   /** For tests: renders so far and the reason of the last one. */
   readonly stats = { renders: 0, loads: 0 };
   private snap: PlanSnapshot | null = null;
@@ -214,6 +220,9 @@ export class MapController {
           this.snap = snap;
           this.model = null;
           this.buildModel();
+          // A week stepped to that is gone, or that has become the active one, gives way to the active week.
+          const w = snap.plan.weeks;
+          if (this.week !== null && (this.week === w.active || !w.notes.some((n) => n.path === this.week))) this.week = null;
         }
         this.error = null;
       } catch (e) {
@@ -243,6 +252,7 @@ export class MapController {
       rowErrors: this.rowErrors,
       pending: this.pending,
       order: this.host.prefs.order,
+      week: this.week,
     };
   }
 
@@ -516,7 +526,34 @@ export class MapController {
       e.preventDefault();
       const c = this.crumbs[Number(d.crumb)];
       if (c?.place) this.go(c.place, c.horizon);
+    } else if (d.week !== undefined) {
+      e.preventDefault();
+      if (d.week === "now") this.showWeek(null);
+      else this.stepWeek(d.week === "prev" ? -1 : 1);
     } else if (d.act !== undefined) this.act(d.act);
+  }
+
+  /** Steps the week level one weekly note back or forward, within the limits the stepper shows. */
+  stepWeek(dir: -1 | 1): void {
+    const s = this.model ? weekSteps(this.model.plan) : null;
+    if (s === null || this.state.view !== "operational" || this.state.node !== null) return;
+    const i = s.notes.indexOf(this.week ?? s.notes[s.active]!);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j > s.last) return;
+    this.showWeek(j === s.active ? null : s.notes[j]!);
+  }
+
+  /** Shows a weekly note on the week level; null shows the active week. */
+  showWeek(path: string | null): void {
+    if (path === this.week) return;
+    this.week = path;
+    this.render();
+    // Focus stays on the stepper, so the next step is one key away.
+    const nav = this.body.querySelector<HTMLElement>(".week-step");
+    if (nav && this.keyboard && !(nav.contains(this.doc.activeElement) && !(this.doc.activeElement as HTMLButtonElement).disabled)) {
+      const btn = [...nav.querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.disabled) ?? null;
+      if (btn) this.focusItem(btn, true, false);
+    }
   }
 
   private act(a: string): void {
@@ -626,6 +663,11 @@ export class MapController {
       case "n":
         this.toggleAdd(true);
         break;
+      case "[":
+      case "]":
+        if (this.state.view === "operational" && this.state.node === null) this.stepWeek(e.key === "[" ? -1 : 1);
+        else handled = false;
+        break;
       case "/":
         this.filter.focus();
         this.filter.select();
@@ -680,7 +722,8 @@ export class MapController {
   /** Check or uncheck: the row flips at once, and flips back with a message when the note cannot be written. */
   async toggleTask(ref: NodeRef): Promise<void> {
     const t = this.task(ref);
-    if (!t || !this.model || this.pending.has(ref) || !(isOpen(t.status) || t.status === "done")) return;
+    // Only a line of the active week or of an inbox is ever written: past weekly notes are history.
+    if (!t || !this.model || this.pending.has(ref) || !(isOpen(t.status) || t.status === "done") || t.place === "history") return;
     const plan = this.model.plan;
     this.clearErrors(t);
     this.pending.add(ref);
@@ -851,6 +894,7 @@ function keyOf(x: HTMLElement | null): string | null {
   if (d.check) return `check:${d.check}`;
   if (d.url) return `url:${d.url}`;
   if (d.src) return `src:${d.src}:${d.line ?? ""}`;
+  if (d.week) return `week:${d.week}`;
   const g = x.parentElement?.dataset.group;
   if (x.tagName === "SUMMARY" && g) return `group:${g}`;
   return null;

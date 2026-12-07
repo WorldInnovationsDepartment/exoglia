@@ -627,6 +627,214 @@ describe("Operational view (10.3)", () => {
   });
 });
 
+// --- stepping between weeks (OpenSpec change add-map-week-navigation) ---------------------------------
+
+describe("stepping between weeks (add-map-week-navigation)", () => {
+  const W47 = "Journal/Weeks/2026-W47.md";
+  const W40 = "Journal/Weeks/2026-W40.md";
+  const RANGE = "Journal/Weeks/2025-04-14 to 2025-04-21.md";
+  const levelNamed = (ctl: any, name: string): HTMLElement | undefined => all(ctl, "section.level").find((s) => txt(s.querySelector("h2")) === name);
+  const weekLevel = (ctl: any): HTMLElement => all(ctl, "section.level").find((s) => s.querySelector(".week-step"))!;
+  const stepBtn = (ctl: any, dir: "prev" | "next" | "now"): HTMLButtonElement | undefined => withAttr(ctl, "data-week", dir) as HTMLButtonElement | undefined;
+  async function operationalOn(v: TestVault, o: { now?: string; width?: number } = {}): Promise<{ hx: Harness; ctl: any }> {
+    const hx = boot(v, o);
+    const ctl = await openMap(hx);
+    click(withAttr(ctl, "data-view", "operational")!);
+    return { hx, ctl };
+  }
+
+  test("the store keeps the text of every weekly note, past ones included", async () => {
+    const v = vault();
+    const hx = boot(v);
+    await openMap(hx);
+    const store = hx.plugin.debug.planStore()!;
+    for (const n of store.snapshot()!.plan.weeks.notes) expect(store.text(n.path)).toBe(v.read(n.path));
+  });
+
+  test("one week back: W47 with its dates, and the quarter, month and today unchanged", async () => {
+    const { ctl } = await operationalOn(vault());
+    const others = () => all(ctl, "section.level").filter((s) => !s.querySelector(".week-step")).map((s) => s.outerHTML);
+    const before = others();
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 48");
+    expect(stepBtn(ctl, "now")).toBeUndefined();
+    click(stepBtn(ctl, "prev")!);
+    const w = weekLevel(ctl);
+    expect(txt(w.querySelector("h2"))).toBe("Week 47");
+    expect(txt(w.querySelector(".level-h"))).toContain("Nov 16 to Nov 22");
+    expect(w.dataset.weekPath).toBe(W47);
+    expect(others()).toEqual(before);
+  });
+
+  test("back to the active week from W44", async () => {
+    const { ctl } = await operationalOn(vault());
+    for (let i = 0; i < 4; i++) click(stepBtn(ctl, "prev")!);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 44");
+    click(stepBtn(ctl, "now")!);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 48");
+    expect(ctl.week).toBeNull();
+    expect(checkOf(ctl, W48, "Submit the grant application")).toBeDefined();
+  });
+
+  test("nothing ahead: forward is disabled on the active week when no next note exists", async () => {
+    const { ctl } = await operationalOn(vault());
+    expect(stepBtn(ctl, "next")!.disabled).toBe(true);
+    ctl.stepWeek(1);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 48");
+  });
+
+  test("next week planned ahead: forward reaches it, and no further; it is read-only", async () => {
+    const at = "2026-11-26T10:00:00.000Z"; // Thursday of W48; W49 starts in four days
+    const v = vault(at);
+    v.write("Journal/Weeks/2026-W49.md", v.read(W48).replace(/2026-W48/g, "2026-W49"));
+    const { ctl } = await operationalOn(v, { now: at });
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 48");
+    expect(stepBtn(ctl, "next")!.disabled).toBe(false);
+    click(stepBtn(ctl, "next")!);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 49");
+    expect(stepBtn(ctl, "next")!.disabled).toBe(true);
+    expect(weekLevel(ctl).querySelector("[data-check]")).toBeNull();
+  });
+
+  test("the oldest note, named by dates, comes last; back is disabled on it", async () => {
+    const { ctl } = await operationalOn(vault());
+    let guard = 0;
+    while (!stepBtn(ctl, "prev")!.disabled && guard++ < 50) click(stepBtn(ctl, "prev")!);
+    const w = weekLevel(ctl);
+    expect(w.dataset.weekPath).toBe(RANGE);
+    expect(txt(w.querySelector("h2"))).toBe("2025-04-14 to 2025-04-21");
+    expect(txt(w)).toContain("no task section");
+    click(stepBtn(ctl, "next")!);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 37");
+  });
+
+  test("week 47 reviewed: lines under their label, each with its outcome, the carried one to W48", async () => {
+    const { ctl } = await operationalOn(vault());
+    click(stepBtn(ctl, "prev")!);
+    const w = weekLevel(ctl);
+    expect(txt(w.querySelector(".level-h"))).toContain("1 done, 1 carried, 2 left open");
+    const thesis = withAttr(ctl, "data-group", "past:Thesis")!;
+    const rowsOf = (g: Element) => [...g.querySelectorAll("li.row")].map((r) => [txt(r.querySelector(".t")), (r as HTMLElement).dataset.outcome, txt(r.querySelector(".gl .sr")), txt(r.querySelector(".end"))]);
+    expect(rowsOf(thesis)).toEqual([
+      ["Submit the grant application", "open", "Left open", ""],
+      ["submit the pre-defense papers", "done", "Done", ""],
+      ["Submit the report to the department", "carried", "Carried", "→ W48"],
+    ]);
+    expect(rowsOf(withAttr(ctl, "data-group", "past:Garden")!)).toEqual([["plant the tulips", "open", "Left open", ""]]);
+  });
+
+  test("dropped and left open differ by shape and label", async () => {
+    const { ctl } = await operationalOn(vault());
+    for (let i = 0; i < 8; i++) click(stepBtn(ctl, "prev")!);
+    expect(weekLevel(ctl).dataset.weekPath).toBe(W40);
+    const dropped = all(ctl, "li.row.past[data-outcome=dropped]")[0]!;
+    const open = all(ctl, "li.row.past[data-outcome=open]")[0]!;
+    expect(txt(dropped.querySelector(".sr"))).toBe("Dropped");
+    expect(txt(open.querySelector(".sr"))).toBe("Left open");
+    expect(dropped.querySelector("svg")!.innerHTML).not.toBe(open.querySelector("svg")!.innerHTML);
+  });
+
+  test("a past week is read-only: no checks, Space and x write nothing, and the model refuses the line", async () => {
+    const v = vault();
+    const before = snapshot(v.root);
+    const { hx, ctl } = await operationalOn(v);
+    click(stepBtn(ctl, "prev")!);
+    const w = weekLevel(ctl);
+    expect(w.querySelector("[data-check], [data-pull]")).toBeNull();
+    const done = all(ctl, "li.row.past[data-outcome=done] .t")[0]!;
+    done.focus();
+    press(hx, ctl, " ");
+    press(hx, ctl, "x");
+    // The done line of W47 is in the model as history: asking to toggle it writes nothing either.
+    const t = hx.plugin.debug.planStore()!.snapshot()!.plan.tasks.find((x: any) => x.path === W47 && x.status === "done")!;
+    await ctl.toggleTask(`task:${t.handle}|${t.path}|${t.text}`);
+    await idle(ctl);
+    expect(hx.writes).toEqual([]);
+    expect(snapshot(v.root)).toEqual(before);
+  });
+
+  test("the source of a past line: the note opens at that line", async () => {
+    const v = vault();
+    const { hx, ctl } = await operationalOn(v);
+    click(stepBtn(ctl, "prev")!);
+    const link = all(ctl, "li.row.past .t").find((a) => txt(a) === "Submit the report to the department")!;
+    click(link);
+    const line = v.read(W47).split("\n").indexOf("- [>] Submit the report to the department");
+    expect(hx.opened).toEqual([{ path: W47, line }]);
+  });
+
+  test("reopened after a restart: the active week, whatever week was shown", async () => {
+    const v = vault();
+    const { hx, ctl } = await operationalOn(v);
+    for (let i = 0; i < 4; i++) click(stepBtn(ctl, "prev")!);
+    expect(ctl.week).toBe("Journal/Weeks/2026-W44.md");
+    const saved = hx.workspace.getLeavesOfType("exo-map")[0].getViewState();
+    expect(JSON.stringify(saved.state)).not.toContain("W44");
+    quit(hx);
+    const hx2 = boot(v);
+    const leaf = hx2.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: "exo-map", state: JSON.parse(JSON.stringify(saved.state)) });
+    const ctl2 = hx2.plugin.debug.maps()[0];
+    await idle(ctl2);
+    expect(ctl2.root.dataset.view).toBe("operational");
+    expect(txt(weekLevel(ctl2).querySelector("h2"))).toBe("Week 48");
+  });
+
+  test("three weeks back without a pointer, the focused control marked", async () => {
+    const { hx, ctl } = await operationalOn(vault());
+    for (let i = 0; i < 3; i++) press(hx, ctl, "[");
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 45");
+    const a = focused(hx, ctl);
+    expect(a.dataset.week).toBeDefined();
+    press(hx, ctl, "]");
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 46");
+    // This week is reachable by focus: a row the arrow keys reach, and a native button (Enter clicks it in a browser).
+    const now = stepBtn(ctl, "now")!;
+    expect(ctl.items()).toContain(now);
+    for (let i = 0; i < 3 && hx.win.document.activeElement !== (now as any); i++) press(hx, ctl, "ArrowDown");
+    expect(focused(hx, ctl)).toBe(now);
+    click(now);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 48");
+  });
+
+  test("typing [ in the filter goes into the filter; the week does not change", async () => {
+    const { hx, ctl } = await operationalOn(vault());
+    const f = one(ctl, "input[name=filter]") as HTMLInputElement;
+    f.focus();
+    f.dispatchEvent(new (hx.win as any).KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }));
+    expect(ctl.week).toBeNull();
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 48");
+  });
+
+  test("[ and ] do nothing outside the Operational view", async () => {
+    const hx = boot(vault());
+    const ctl = await openMap(hx);
+    press(hx, ctl, "[");
+    expect(ctl.week).toBeNull();
+    expect(ctl.root.dataset.view).toBe("strategic");
+  });
+
+  test("a refresh while W46 is shown keeps W46", async () => {
+    const v = vault();
+    const { hx, ctl } = await operationalOn(v);
+    click(stepBtn(ctl, "prev")!);
+    click(stepBtn(ctl, "prev")!);
+    const before = ctl.stats.loads;
+    v.write(W48, v.read(W48).replace("- [ ] pick the next paper", "- [ ] pick the next paper\n- [ ] book the defence room"));
+    hx.vault.trigger("modify", hx.vault.getAbstractFileByPath(W48));
+    await refreshed(ctl, before);
+    expect(txt(weekLevel(ctl).querySelector("h2"))).toBe("Week 46");
+  });
+
+  test("on a narrow leaf the stepper and the past rows are drawn as on a wide one", async () => {
+    const { ctl } = await operationalOn(vault(), { width: 390 });
+    click(stepBtn(ctl, "prev")!);
+    const w = weekLevel(ctl);
+    expect(txt(w.querySelector("h2"))).toBe("Week 47");
+    expect(w.querySelectorAll("li.row.past").length).toBe(4);
+    expect(w.querySelector(".level-h .week-step")).not.toBeNull();
+  });
+});
+
 describe("node pages (10.3)", () => {
   test("from a circle to today, and back again", async () => {
     const hx = boot(vault());

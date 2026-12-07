@@ -19,3 +19,4 @@ export * from "./week-new.ts";
 export * from "./listings.ts";
 export * from "./task-edits.ts";
 export * from "./sources.ts";
+export * from "./week-listing.ts";

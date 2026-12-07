@@ -17,9 +17,12 @@ import {
   planOutline,
   projectDetail,
   quarterListing,
+  type Plan,
   type Task,
   type Ticket,
   weekFocus,
+  weekListing,
+  type WeekListingLine,
   weekRange,
 } from "@exoglia/core";
 import type { Measure } from "../theme.ts";
@@ -53,7 +56,7 @@ import {
 import { inOrder, type MapPrefs, orderKey } from "./prefs.ts";
 import type { Horizon, MapState, Place } from "./state.ts";
 import { cachedLayout, drawOutline, drawSkeleton, drawTree, filterTree, horizonTree, type Laid, layTree, OUTLINE_BELOW, yearTree } from "./tree.ts";
-import { type Child, el, glyph, projectGlyph, stateGlyph } from "./ui.ts";
+import { type Child, el, glyph, outcomeGlyph, projectGlyph, stateGlyph } from "./ui.ts";
 
 /** Widths at which the side panel goes (60rem) and the phone layout starts (40rem). */
 export const WIDE = 960;
@@ -80,6 +83,8 @@ export type ViewCtx = {
   pending: ReadonlySet<string>;
   /** The order given to circles, projects and people on the Map. */
   order: MapPrefs["order"];
+  /** The weekly note the Operational view shows in place of the active one, or null for the active week. Never saved. */
+  week: string | null;
 };
 
 export type Crumb = { label: string; place?: Place; horizon?: Horizon };
@@ -357,6 +362,97 @@ function weekRows(c: ViewCtx, tasks: Task[]): HTMLElement[] {
   return out;
 }
 
+// --- stepping between weeks (change add-map-week-navigation) -----------------------------------------
+
+/** The weekly notes the week level steps through, oldest first: back to the first, forward to the active note, or to the next week's note when it exists. Null without an active note. */
+export function weekSteps(p: Plan): { notes: string[]; active: number; last: number } | null {
+  const notes = p.weeks.notes.map((n) => n.path);
+  const active = p.weeks.active === null ? -1 : notes.indexOf(p.weeks.active);
+  if (active < 0) return null;
+  const up = p.weeks.upcoming === null ? -1 : notes.indexOf(p.weeks.upcoming);
+  return { notes, active, last: up === active + 1 ? up : active };
+}
+
+/** Back, forward and This week, for the week shown. */
+function weekStepper(c: ViewCtx, shown: string): HTMLElement | null {
+  const doc = c.doc;
+  const s = weekSteps(c.model!.plan);
+  if (s === null) return null;
+  const i = s.notes.indexOf(shown);
+  const step = (dir: "prev" | "next", label: string, key: string, off: boolean): HTMLElement =>
+    el(doc, "button", { type: "button", class: `btn btn-quiet step ${dir}`, "data-week": dir, "data-nav": off ? null : "", tabindex: "-1", disabled: off, "aria-label": label, title: `${label} (${key})` }, glyph(doc, "chev", "chev"));
+  return el(
+    doc,
+    "nav",
+    { class: "week-step", "aria-label": "Weeks" },
+    step("prev", "Previous week", "[", i <= 0),
+    step("next", "Next week", "]", i < 0 || i >= s.last),
+    i === s.active ? null : el(doc, "button", { type: "button", class: "btn btn-quiet now", "data-week": "now", "data-nav": "", tabindex: "-1", title: "Back to the active week" }, "This week"),
+  );
+}
+
+/** Puts the stepper into a level head, before its Focus line. */
+function withStepper(c: ViewCtx, head: HTMLElement, shown: string): HTMLElement {
+  const nav = weekStepper(c, shown);
+  if (nav) head.insertBefore(nav, head.querySelector(".focus"));
+  return head;
+}
+
+const OUTCOME_WORDS: Record<WeekListingLine["outcome"], string> = { done: "done", dropped: "dropped", carried: "carried", open: "left open" };
+
+/** A line of a week other than the active one: its outcome, its words leading to the line in its note, and where a carried line went. Nothing on it acts. */
+function pastRow(doc: Document, l: WeekListingLine, sub: boolean): HTMLElement {
+  return el(
+    doc,
+    "li",
+    { class: `row past${l.outcome === "done" ? " done" : ""}${sub ? " sub" : ""}`, "data-outcome": l.outcome },
+    el(doc, "span", { class: "gl" }, outcomeGlyph(doc, l.outcome)),
+    srcLink(doc, l.path, l.line, l.text, "t", true),
+    el(doc, "span", { class: "end" }, l.outcome === "carried" && l.carriedTo ? chip(doc, `→ ${l.carriedTo.slice(5)}`, `Carried to ${weekNumber(l.carriedTo).toLowerCase()}`) : null),
+  );
+}
+
+function pastRows(doc: Document, lines: WeekListingLine[]): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const add = (l: WeekListingLine, sub: boolean): void => {
+    out.push(pastRow(doc, l, sub));
+    for (const k of lines) if (k.parent === l.handle) add(k, true);
+  };
+  for (const l of lines) if (l.parent === null || !lines.some((x) => x.handle === l.parent)) add(l, l.parent !== null);
+  return out;
+}
+
+/** The week level for a weekly note other than the active one: as it stands in its file, read-only. */
+function pastWeek(c: ViewCtx, path: string): HTMLElement {
+  const doc = c.doc;
+  const p = c.model!.plan;
+  const text = c.text(path);
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  if (text === null) return level(doc, withStepper(c, levelHead(doc, name, "", ""), path), inlineEmpty(doc, glyph(doc, "none"), "This weekly note could not be read."));
+  const l = weekListing(p, path, text);
+  const title = l.style === "iso" && l.week ? weekNumber(l.week) : l.name;
+  const dates = l.start && l.end ? range(c, l.start, l.end) : "";
+  const counts = (["done", "dropped", "carried", "open"] as const).filter((k) => l.counts[k] > 0).map((k) => `${l.counts[k]} ${OUTCOME_WORDS[k]}`).join(", ");
+  const head = levelHead(doc, title, dates, counts || "no tasks", l.focus ?? el(doc, "span", { class: "muted" }, "not written"));
+  const parts: Child[] = [];
+  if (!l.hasSection) parts.push(inlineEmpty(doc, glyph(doc, "none"), el(doc, "span", {}, "This note has no task section.")));
+  else {
+    const shown = l.lines.filter((x) => matches(c, x.text, x.label, x.project));
+    const labels: string[] = [];
+    for (const x of shown) {
+      const k = x.label ?? x.project ?? "No label";
+      if (!labels.includes(k)) labels.push(k);
+    }
+    for (const k of labels) {
+      const ls = shown.filter((x) => (x.label ?? x.project ?? "No label") === k);
+      parts.push(group(doc, `past:${k}`, [el(doc, "span", { class: "name" }, k), el(doc, "span", { class: "n" }, String(ls.length))], rows(doc, ...pastRows(doc, ls)), !c.state.closed.includes(`past:${k}`)));
+    }
+    if (!l.lines.length) parts.push(inlineEmpty(doc, "This week held no task."));
+    else if (!shown.length) parts.push(inlineEmpty(doc, `No task of this week holds “${c.state.filter}”.`));
+  }
+  return el(doc, "section", { class: "level past-week", "data-week-path": path }, withStepper(c, head, path), ...parts);
+}
+
 export function operational(c: ViewCtx): Drawn {
   const doc = c.doc;
   const { side, top } = blindSide(c);
@@ -411,9 +507,10 @@ export function operational(c: ViewCtx): Drawn {
     );
   } else main.push(level(doc, levelHead(doc, mName, "", "no rocks"), inlineEmpty(doc, glyph(doc, "none"), el(doc, "span", {}, `${mName} has no rocks. Scaffold it with `, code(doc, `exo plan period new ${p.now.month}`), "."))));
 
-  // Week.
+  // Week: the active one, or the one the user stepped to.
   const w = p.weeks;
-  if (w.active === null || w.activeWeek === null)
+  if (c.week !== null && c.week !== w.active && w.notes.some((n) => n.path === c.week)) main.push(pastWeek(c, c.week));
+  else if (w.active === null || w.activeWeek === null)
     main.push(level(doc, levelHead(doc, weekNumber(w.current), "", "no note"), inlineEmpty(doc, glyph(doc, "none"), el(doc, "span", {}, "No weekly note yet. Create it with ", code(doc, "exo week new"), "."))));
   else {
     const wr = weekRange(w.activeWeek);
@@ -447,7 +544,7 @@ export function operational(c: ViewCtx): Drawn {
     main.push(
       level(
         doc,
-        levelHead(doc, weekNumber(w.activeWeek), `${fmtDate(wr.start, today)} to ${fmtDate(wr.end, today)}`, `${all.filter((t) => isOpen(t.status)).length} open, ${all.filter((t) => t.status === "done").length} done`, focus ?? el(doc, "span", { class: "muted" }, "not written yet")),
+        withStepper(c, levelHead(doc, weekNumber(w.activeWeek), `${fmtDate(wr.start, today)} to ${fmtDate(wr.end, today)}`, `${all.filter((t) => isOpen(t.status)).length} open, ${all.filter((t) => t.status === "done").length} done`, focus ?? el(doc, "span", { class: "muted" }, "not written yet")), w.active),
         ...parts,
       ),
     );

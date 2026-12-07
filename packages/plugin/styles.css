@@ -740,6 +740,11 @@
 .exo-map .level-h .muted { font-size: var(--exo-size-meta); }
 .exo-map .level-h .focus { flex-basis: 100%; color: var(--exo-text-muted); }
 .exo-map .level-h .focus b { color: var(--exo-text); font-weight: var(--exo-weight-strong); }
+/* Stepping between weeks (change add-map-week-navigation): the stepper sits at the end of the week's head. */
+.exo-map .week-step { display: inline-flex; align-items: center; gap: var(--exo-space-3xs); margin-left: auto; align-self: center; }
+.exo-map .week-step .step { width: var(--exo-control); padding: 0; justify-content: center; }
+.exo-map .week-step .step.prev .chev { transform: rotate(180deg); }
+.exo-map .row.past .chip { font-variant-numeric: tabular-nums; }
 
 .exo-map .group-h {
   position: relative;

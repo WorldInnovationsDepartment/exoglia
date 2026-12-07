@@ -112,6 +112,19 @@ const STATE: Record<string, [string, string, string]> = {
   carried: ["moved", "", "Carried"],
 };
 
+const OUTCOME: Record<string, [string, string, string]> = {
+  done: ["done", "done", "Done"],
+  dropped: ["cancel", "", "Dropped"],
+  carried: ["moved", "", "Carried"],
+  open: ["todo", "", "Left open"],
+};
+
+/** The glyph of what became of a line of a past week, with its label. */
+export function outcomeGlyph(doc: Document, outcome: string): DocumentFragment {
+  const [n, c, l] = OUTCOME[outcome] ?? OUTCOME.open!;
+  return glyph(doc, n, c, l);
+}
+
 /** The glyph of a task's or ticket's state, with its label. */
 export function stateGlyph(doc: Document, state: string, withLabel = true): DocumentFragment {
   const [n, c, l] = STATE[state] ?? STATE.todo!;
