@@ -1518,6 +1518,25 @@ describe("Inbox view (add-map-inbox-view)", () => {
     expect(txt(thesis.querySelector(".group-h .sum"))).toContain("oldest 50d");
   });
 
+  test("3.4 a group opened just before a redraw stays open: a scrollbar appearing must not close it again", async () => {
+    // In Obsidian the toggle event runs after the click; opening the first group of the short, folded
+    // page adds a scrollbar, the leaf narrows, and the Map redraws before that event reaches it.
+    const { hx, ctl } = await inboxOn(vault());
+    const before = groupNamed(ctl, "Garden")!;
+    // The test DOM fires toggle at once; hold it back, as the browser does until after the redraw.
+    const hold = (e: Event): void => e.stopPropagation();
+    hx.win.addEventListener("toggle", hold as any, true);
+    before.open = true; // what the click does
+    ctl.onWidth(1265);
+    hx.win.removeEventListener("toggle", hold as any, true);
+    const after = groupNamed(ctl, "Garden")!;
+    expect(after).not.toBe(before);
+    expect(after.open).toBe(true);
+    expect(ctl.state.opened).toContain("inboxv:Projects/Garden/Garden.md");
+    // A group left as drawn is not taken as a fold.
+    expect(ctl.state.opened.filter((x: string) => x.startsWith("inboxv:"))).toEqual(["inboxv:Projects/Garden/Garden.md"]);
+  });
+
   test("3.5 oldest first: by age, each row naming its project, unknown ages last", async () => {
     const { ctl } = await inboxOn(vault());
     click(withAttr(ctl, "data-inbox-by", "age")!);

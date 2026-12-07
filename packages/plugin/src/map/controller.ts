@@ -268,6 +268,7 @@ export class MapController {
     this.stats.renders++;
     const active = this.doc.activeElement as HTMLElement | null;
     const focusKey = active && this.body.contains(active) ? keyOf(active) : null;
+    this.keepUnsavedFolds();
     const c = this.ctx();
     const s = this.state;
     const scroller = this.root.parentElement;
@@ -287,6 +288,7 @@ export class MapController {
     this.region.replaceChildren(...d.main.filter((x): x is Node | string => x !== null && x !== undefined && x !== false));
     this.body.replaceChildren(this.region, ...(d.side ? [d.side] : []));
     this.body.className = d.side ? "body" : "body solo";
+    for (const x of this.body.querySelectorAll<HTMLDetailsElement>("details[data-group]")) x.dataset.drawn = x.open ? "open" : "closed";
     this.root.dataset.view = s.node ? "node" : s.view;
     if (d.laid) {
       const layout = cachedLayout(d.laid, s.horizon);
@@ -436,6 +438,15 @@ export class MapController {
   private onToggle(e: Event): void {
     const d = e.target as HTMLDetailsElement;
     if (d.tagName !== "DETAILS") return;
+    if (this.noteFold(d)) this.saveFolds();
+  }
+
+  /**
+   * Takes a disclosure's open state into the folds. Returns true when the shared folds changed (the
+   * blind-spots disclosure is saved with the tab instead). A group the filter opened is not the user's
+   * fold: opening it is not saved (change add-map-inbox-view).
+   */
+  private noteFold(d: HTMLDetailsElement): boolean {
     const id = d.dataset.group;
     const s = this.state;
     if (id === "blind") {
@@ -443,11 +454,10 @@ export class MapController {
         s.blindOpen = d.open;
         this.host.saveState();
       }
-      return;
+      return false;
     }
-    if (!id) return;
-    // A group the filter opened is not the user's fold: opening it is not saved (change add-map-inbox-view).
-    if (d.dataset.auto !== undefined && d.open) return;
+    if (!id) return false;
+    if (d.dataset.auto !== undefined && d.open) return false;
     const closed = new Set(s.closed);
     const opened = new Set(s.opened);
     if (d.open) {
@@ -460,8 +470,24 @@ export class MapController {
     if (closed.size !== s.closed.length || opened.size !== s.opened.length || [...closed].some((x) => !s.closed.includes(x)) || [...opened].some((x) => !s.opened.includes(x))) {
       s.closed = [...closed];
       s.opened = [...opened];
-      this.saveFolds();
+      return true;
     }
+    return false;
+  }
+
+  /**
+   * Before a redraw replaces the disclosures: a fold the user made whose `toggle` event has not run yet
+   * (the browser fires it after the click, and it never reaches the Map once its element is replaced)
+   * is taken into the folds. Opening the first group of a short page adds a scrollbar, the width
+   * changes, and the redraw would otherwise close the group again. Only a disclosure whose state
+   * differs from how it was drawn counts, so folds that came from another Map or device are kept.
+   */
+  private keepUnsavedFolds(): void {
+    let changed = false;
+    for (const d of this.body.querySelectorAll<HTMLDetailsElement>("details[data-group][data-drawn]")) {
+      if (d.open !== (d.dataset.drawn === "open") && this.noteFold(d)) changed = true;
+    }
+    if (changed) this.saveFolds();
   }
 
   private onFilter(): void {
