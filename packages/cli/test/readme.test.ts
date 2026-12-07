@@ -1,8 +1,8 @@
-// Runs every example in README.md.
+// Runs every example in README.md and docs/*.md.
 //
 // An example is a fenced block whose info string is `sh example` (reads only, run from the
 // repository root against fixtures/vault in place) or `sh example writes` (run against a fresh
-// copy of the fixtures made by `scripts/make-fixtures.ts --demo`; the README calls it
+// copy of the fixtures made by `scripts/make-fixtures.ts --demo`; the docs call it
 // /tmp/exo-demo and this test substitutes the real directory). In the block, `exo` stands for the
 // CLI run from source. Commands are run one after the other with `sh`, so quoting and heredocs
 // behave as in a terminal. A trailing `# exit N` on a command's first line says the expected exit
@@ -17,12 +17,13 @@
 // the id of that kind printed by an earlier command of the same block.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDemo, isolatedGitEnv, MAIN_TS, ROOT } from "../../../scripts/make-fixtures.ts";
 
-const README = join(ROOT, "README.md");
+/** The files whose examples run, relative to the repository root. */
+const DOCS = ["README.md", ...readdirSync(join(ROOT, "docs")).filter((f) => f.endsWith(".md")).sort().map((f) => `docs/${f}`)];
 const NOW = "2026-11-23T10:00:00.000Z";
 const DEMO_PATH = "/tmp/exo-demo";
 const PLAN_DEMO_PATH = "/tmp/exo-plan-demo";
@@ -43,7 +44,9 @@ export interface Cmd {
 }
 
 export interface Example {
-  /** 1-based README line of the opening fence. */
+  /** The file, relative to the repository root. */
+  file: string;
+  /** 1-based line of the opening fence. */
   line: number;
   writes: boolean;
   cmds: Cmd[];
@@ -94,7 +97,7 @@ function parseCommands(block: string[], where: string): Cmd[] {
   return cmds;
 }
 
-export function parseExamples(markdown: string): Example[] {
+export function parseExamples(markdown: string, file = "README.md"): Example[] {
   const lines = markdown.split("\n");
   const out: Example[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -103,8 +106,8 @@ export function parseExamples(markdown: string): Example[] {
     const start = i;
     const block: string[] = [];
     for (i++; i < lines.length && lines[i] !== "```"; i++) block.push(lines[i]!);
-    if (i >= lines.length) throw new Error(`README.md:${start + 1}: example block is not closed`);
-    const where = `README.md:${start + 1}`;
+    if (i >= lines.length) throw new Error(`${file}:${start + 1}: example block is not closed`);
+    const where = `${file}:${start + 1}`;
     let j = i + 1;
     while (j < lines.length && lines[j]!.trim() === "") j++;
     const next = /^```text( normalized)?\s*$/.exec(lines[j] ?? "");
@@ -118,7 +121,7 @@ export function parseExamples(markdown: string): Example[] {
       expected = body.length === 0 ? "" : `${body.join("\n")}\n`;
       i = j;
     }
-    out.push({ line: start + 1, writes: open[1] !== undefined, cmds: parseCommands(block, where), expected, normalized });
+    out.push({ file, line: start + 1, writes: open[1] !== undefined, cmds: parseCommands(block, where), expected, normalized });
   }
   return out;
 }
@@ -164,7 +167,7 @@ export function runExample(ex: Example, env: Record<string, string>, demo: strin
     codes.push(r.exitCode ?? -1);
     if ((r.exitCode ?? -1) !== cmd.exit) {
       throw new Error(
-        `README.md:${ex.line}: \`${cmd.text.split("\n")[0]}\` exited ${r.exitCode}, expected ${cmd.exit}\nstdout:\n${out}\nstderr:\n${r.stderr.toString()}`,
+        `${ex.file}:${ex.line}: \`${cmd.text.split("\n")[0]}\` exited ${r.exitCode}, expected ${cmd.exit}\nstdout:\n${out}\nstderr:\n${r.stderr.toString()}`,
       );
     }
   }
@@ -173,8 +176,7 @@ export function runExample(ex: Example, env: Record<string, string>, demo: strin
 
 // --- engine end ---------------------------------------------------------------------------------
 
-const markdown = readFileSync(README, "utf8");
-const examples = parseExamples(markdown);
+const examples = DOCS.flatMap((f) => parseExamples(readFileSync(join(ROOT, f), "utf8"), f));
 
 const cfgDir = mkdtempSync(join(tmpdir(), "exo-readme-cfg-"));
 const temps: string[] = [cfgDir];
@@ -190,8 +192,8 @@ afterAll(() => {
   for (const t of temps) rmSync(t, { recursive: true, force: true });
 });
 
-describe("README examples", () => {
-  test("the README has examples", () => {
+describe("examples in README.md and docs/", () => {
+  test("the docs have examples", () => {
     expect(examples.length).toBeGreaterThan(0);
   });
 
@@ -204,7 +206,7 @@ describe("README examples", () => {
 
   for (const ex of examples) {
     const title = ex.cmds[0]?.text.split("\n")[0] ?? "(empty)";
-    test(`README.md:${ex.line} ${ex.writes ? "[writes] " : ""}${title}`, () => {
+    test(`${ex.file}:${ex.line} ${ex.writes ? "[writes] " : ""}${title}`, () => {
       let demo: string | undefined;
       if (ex.writes) {
         const parent = mkdtempSync(join(tmpdir(), "exo-readme-demo-"));

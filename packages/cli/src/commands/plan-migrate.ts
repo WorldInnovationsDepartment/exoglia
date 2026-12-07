@@ -1,4 +1,4 @@
-// The migration commands of `exo plan` (README "Migration"): the inventory of task lists outside
+// The migration commands of `exo plan` (docs/plan.md "Migration"): the inventory of task lists outside
 // the plan, marking a note `plan: none`, and retiring or moving a note with its links by path
 // rewritten. Every change is recorded in Plan/Migration.md. Notes are never deleted.
 

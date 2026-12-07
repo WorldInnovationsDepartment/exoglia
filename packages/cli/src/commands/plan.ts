@@ -1,5 +1,5 @@
 // `exo plan`: the plan of the vault, from the vision through the year, quarter and month to projects
-// and tasks (README "Plan").
+// and tasks (docs/plan.md "Plan").
 //
 //   exo plan                                   outline: vision, this year, its goals and projects
 //   exo plan goals|projects [filters]          one kind of record

@@ -46,7 +46,7 @@ import { applyWrite, assertWritableRepo, newIds, warnIfNotCommitted } from "../w
 const USAGE = `Usage: exo log [--dry-run] [--no-sync] < batch.json
 
 Reads one JSON batch on stdin: {"text": "...", "dedupe"?: "...", "tz"?: "...", "events": [...]}.
-See the README section "exo log" for the batch format and outcomes.`;
+See docs/commands.md, "exo log", for the batch format and outcomes.`;
 
 /** Reads all of stdin and decodes it as strict UTF-8; null when the bytes are not valid UTF-8. */
 async function readStdin(): Promise<string | null> {

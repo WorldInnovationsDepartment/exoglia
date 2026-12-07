@@ -1,5 +1,5 @@
 // `exo tracker`: read the trackers into the log, record tickets an agent fetched, show the state of
-// each source, and create or update tickets on Alex's request (README "Trackers and delegated work").
+// each source, and create or update tickets on Alex's request (docs/plan.md "Trackers and delegated work").
 //
 //   exo tracker pull [--source <id>] [--dry-run]
 //   exo tracker ingest --source <id> [--dry-run] < tickets.json

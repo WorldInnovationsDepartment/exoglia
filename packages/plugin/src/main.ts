@@ -498,7 +498,7 @@ export default class ExoDashboards extends Plugin {
     return this.debug.now ? this.debug.now() : new Date();
   }
 
-  /** The device's time zone (the CLI uses `exo.tz` or the system zone; see the README). */
+  /** The device's time zone (the CLI uses `exo.tz` or the system zone; see docs/operations.md). */
   private timeZone(): string {
     if (this.debug.tz) return this.debug.tz;
     try {

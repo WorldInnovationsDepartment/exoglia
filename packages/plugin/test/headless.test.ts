@@ -4,7 +4,7 @@
 // run from source on the same files with the same "now" and time zone.
 //
 // What this cannot show: real layout (widths, heights, fonts), real theme variables, iOS WebKit,
-// Obsidian's own Live Preview behaviour. See packages/plugin/README section in the root README.
+// Obsidian's own Live Preview behaviour. See docs/plugin.md.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";

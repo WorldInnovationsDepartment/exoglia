@@ -1,4 +1,4 @@
-// `exo plan delegated` (README "Delegated work"): open delegated tickets and tasks, grouped by
+// `exo plan delegated` (docs/plan.md "Delegated work"): open delegated tickets and tasks, grouped by
 // person, project or state type, attention items first, with the age of each tracker source.
 
 import { DELEGATED_BY, type DelegatedBy, delegatedGroups, formatMarkdownTable, type Plan } from "@exoglia/core";

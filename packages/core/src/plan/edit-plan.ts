@@ -1,4 +1,4 @@
-// Pure edits for the cascade and the hourly refresh (README "How the tool edits notes"): set a field
+// Pure edits for the cascade and the hourly refresh (docs/plan.md "How the tool edits notes"): set a field
 // on a task line, apply move tags (the sweep), scaffold a year, quarter or month, add a method line,
 // rewrite the Home links, rewrite the delegated callouts of the active week, and bring a task line in
 // line with its ticket. Like edit.ts, each function changes only the lines its action needs.
@@ -76,7 +76,7 @@ export type SweepItem = { tag: "inbox" | "week" | "day"; text: string; from: str
 export type SweepResult = { texts: Map<string, string>; applied: SweepItem[]; refused: SweepItem[] };
 
 /**
- * Applies the move tags of the active week and the inboxes (README "Tags that move tasks"). `texts`
+ * Applies the move tags of the active week and the inboxes (docs/plan.md "Tags that move tasks"). `texts`
  * holds the current text of every note named in the plan's tasks and inboxes (a missing inbox is
  * absent). Returns the changed texts only, and what was applied and refused. A line whose text no
  * longer matches the plan is left for the next run.

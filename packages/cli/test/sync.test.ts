@@ -473,7 +473,7 @@ exit 0
 });
 
 describe("renderSyncLine", () => {
-  test("prints the README's two forms", () => {
+  test("prints the docs' two forms", () => {
     expect(renderSyncLine({ reason: null })).toBe("Synced.");
     expect(renderSyncLine({ reason: "offline" })).toBe("Stored locally; push pending (offline).");
   });

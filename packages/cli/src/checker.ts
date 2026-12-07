@@ -1,7 +1,7 @@
 // The logic of `exo check`: functions that take file contents (or a loaded vault) and return
 // findings. No git, no process, no printing; commands/check.ts gathers the inputs and prints.
 //
-// Rules (README "exo check"):
+// Rules (docs/commands.md "exo check"):
 //   file level   path shape (location, writer id in the name, iCloud artefacts), reader
 //                problems, `src` equals the writer id of the file name, every `metric` is declared
 //   whole log    dangling targets, duplicate ids, registry conflicts (merges included), events

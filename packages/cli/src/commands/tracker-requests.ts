@@ -1,4 +1,4 @@
-// `exo tracker create` and `exo tracker update` (README "Tickets on request"): run only on Alex's
+// `exo tracker create` and `exo tracker update` (docs/plan.md "Tickets on request"): run only on Alex's
 // explicit request, after the agent showed him the draft. The assignee is resolved among the
 // tracker's users and never guessed. Every write is recorded in the tracker log, without the
 // description. A created ticket gets a trace line under its project's label in the active week.

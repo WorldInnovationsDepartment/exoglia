@@ -1,4 +1,4 @@
-// The next weekly note (README "exo week new"). Pure: from the active note, the weekly template and
+// The next weekly note (docs/plan.md "exo week new"). Pure: from the active note, the weekly template and
 // the plan, the text of the new note and the edit that marks the copied lines carried in the active one.
 //
 // The task section of the new note holds every open task of the active week, under the labels it

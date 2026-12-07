@@ -974,7 +974,7 @@ export function planBatch(input: PlanInput): BatchPlan {
   // Capture id first, so it sorts before the events it describes.
   const captureId = errors.length === 0 && unresolved.size === 0 ? (input.captureId ?? input.newId()) : null;
 
-  // Pass 3: sessions and set indexes (README "Sessions and set index").
+  // Pass 3: sessions and set indexes (docs/format.md "Sessions and set index").
   // The indexes are built once per plan (one pass over the log), not per event.
   const planned = work.map((w) => w.planned).filter((x): x is PlannedEvent => x !== undefined);
   const setMetrics = new Map<string, string | null>(); // set metric -> its entity kind
@@ -1158,7 +1158,7 @@ function metricSuggest(s: Suggest | undefined): MetricSuggestion | undefined {
 }
 
 /**
- * The session of the sets of `metric` on `date` (README "Sessions and set index"): that of the
+ * The session of the sets of `metric` on `date` (docs/format.md "Sessions and set index"): that of the
  * latest event among `events` (resolved, ordered by ts then id) with that metric and date, if any.
  */
 export function existingSession(events: readonly EventRecord[], metric: string, date: string): string | undefined {

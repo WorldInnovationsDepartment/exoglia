@@ -1,4 +1,4 @@
-// The tracker log (README "Tracker log"): ticket snapshots, writes, syncs and pulls appended as JSON
+// The tracker log (docs/plan.md "Tracker log"): ticket snapshots, writes, syncs and pulls appended as JSON
 // Lines to `Plan/tracker/YYYY-MM/<writer>.jsonl`, under the file rules of the event log. This module
 // validates the records, reads the files, reduces them to the latest snapshot and last sync per
 // ticket, maps tracker states to the five types, and computes the attention signals for a date.
@@ -102,7 +102,7 @@ export type PullRecord = {
 export type TrackerRecord = TicketRecord | WriteRecord | SyncRecord | PullRecord;
 export type LocatedTracker<T = TrackerRecord> = { record: T; file: string; line: number };
 
-/** Field order of each kind, for writing lines that read like the README's examples. */
+/** Field order of each kind, for writing lines that read like the docs' examples. */
 export const TRACKER_FIELD_ORDER: Readonly<Record<TrackerRecordKind, readonly string[]>> = {
   ticket: [
     "id", "kind", "recorded_at", "src", "source", "key", "url", "title", "state", "state_type", "state_since", "assignee",
@@ -783,7 +783,7 @@ export function keysToLookUp(input: Pick<PullInput, "prev" | "fetched" | "taskKe
 }
 
 /**
- * The snapshots a pull records (README "What is watched"): every ticket the watch rules returned,
+ * The snapshots a pull records (docs/plan.md "What is watched"): every ticket the watch rules returned,
  * every ticket tied to a task line, and for each ticket open in the log that was not returned, why
  * it left the watch (closed, no longer watched, no longer reachable). Only snapshots that differ from
  * the latest one in the log are returned.

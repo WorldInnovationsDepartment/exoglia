@@ -1,4 +1,4 @@
-// Writing the tracker log (README "Tracker log"): one append per source under the clone lock, then
+// Writing the tracker log (docs/plan.md "Tracker log"): one append per source under the clone lock, then
 // a commit that holds only tracker log files (the lines just written and valid lines an interrupted
 // write left uncommitted), synced like metric events. Note edits are never part of it.
 

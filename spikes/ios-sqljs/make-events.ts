@@ -1,5 +1,5 @@
 // Synthetic event generator for the spike vault. Same record shapes as the real format
-// (capture + event pairs, README "Records"); deterministic; no real data.
+// (capture + event pairs, docs/format.md "Records"); deterministic; no real data.
 const ALPHA = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 function mulberry32(a: number): () => number {

@@ -1,4 +1,4 @@
-// Check rules that look at the plan as a whole, and the review computation (README "exo plan check",
+// Check rules that look at the plan as a whole, and the review computation (docs/plan.md "exo plan check",
 // "exo plan review"). Errors make a record unusable or ambiguous; warnings never fail the check.
 
 import type { Problem } from "../types.ts";

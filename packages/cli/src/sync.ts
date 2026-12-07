@@ -80,7 +80,7 @@ export interface CommitAndSyncOptions {
 
 export const MAX_PUSH_RETRIES = 3;
 
-/** The one-line outcome the README prescribes. */
+/** The one-line outcome the docs prescribe. */
 export function renderSyncLine(r: Pick<SyncResult, "reason">): string {
   if (r.reason === null) return "Synced.";
   if (r.reason === "nothing-to-commit") return "Nothing to commit.";

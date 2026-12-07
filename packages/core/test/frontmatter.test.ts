@@ -204,7 +204,7 @@ describe("renderMetricNote", () => {
     path: "Metrics/sport.sparring.md",
   };
 
-  test("keys in README order, body with H1, sentence and see-also line", () => {
+  test("keys in docs order, body with H1, sentence and see-also line", () => {
     const text = renderMetricNote(sparring, "2026-11-23");
     expect(text).toBe(
       [

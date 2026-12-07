@@ -1,6 +1,6 @@
 // The registry: metric notes + registry records merged into metrics and entities, with
 // deterministic name resolution, conflict reports and creation proposals
-// (README "Registry files", "Metric notes", "Name resolution").
+// (docs/format.md "Registry files", "Metric notes", "Name resolution").
 
 import { canonicalEntityName, compareRatio, fold, hasLetterOrDigit, meetsCloseThreshold, type Ratio, similarityRatio, mixedScriptWord, skeleton, tokenSimilarity } from "./fold.ts";
 import { metricNotePath, parseMetricNote, validateMetricProperties } from "./frontmatter.ts";

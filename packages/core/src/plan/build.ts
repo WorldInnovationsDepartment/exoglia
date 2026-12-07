@@ -797,7 +797,7 @@ export function buildPlan(input: PlanInput): Plan {
   return { ...partial, blindSpots };
 }
 
-/** Ties tickets to their task lines and projects (README "Tickets belong to projects"). */
+/** Ties tickets to their task lines and projects (docs/plan.md "Tickets belong to projects"). */
 function tieTickets(tickets: Ticket[], tasks: readonly Task[], projects: readonly Project[], sources: TrackersRecord["sources"]): void {
   const byKey = new Map<string, Ticket[]>();
   for (const t of tickets) {

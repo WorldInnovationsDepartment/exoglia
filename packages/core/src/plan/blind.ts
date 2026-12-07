@@ -1,4 +1,4 @@
-// Blind spots of a plan on a date (README "Blind spots"): what is not moving towards a goal, found
+// Blind spots of a plan on a date (docs/plan.md "Blind spots"): what is not moving towards a goal, found
 // without being looked for. `exo plan check`, the Sunday report's facts and the Map's panel all read
 // this one function, so they never disagree.
 

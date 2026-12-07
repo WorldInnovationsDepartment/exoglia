@@ -197,7 +197,7 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     const f = checked.value;
 
     // A set that ends up on another day, under another metric or exercise joins that day's
-    // session and continues its set index, by the rules of `exo log` (README "Sessions and set
+    // session and continues its set index, by the rules of `exo log` (docs/format.md "Sessions and set
     // index"); an explicit set_index= in this command wins.
     let session = cur.session;
     let fixedAttrs = f.attrs;

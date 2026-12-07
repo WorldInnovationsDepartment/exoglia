@@ -1,5 +1,5 @@
 // Metric notes: front matter split and parse, metric property validation, and rendering of a
-// new note (README "Metric notes"). Never throws on user-edited content.
+// new note (docs/format.md "Metric notes"). Never throws on user-edited content.
 
 import { isMap, isScalar, LineCounter, parse as parseYaml, parseDocument } from "yaml";
 import { isMetricId, isPlainObject, METRIC_ID_RE } from "./records.ts";
@@ -322,7 +322,7 @@ function describeMeasure(d: MetricDeclaration): string {
 
 /**
  * Renders a NEW metric note for `def`, created/updated on `date` (`YYYY-MM-DD`). Keys follow the
- * README order; `unit` is omitted when null; `goal_week`, `goal_month` and `entity` only when set.
+ * docs order; `unit` is omitted when null; `goal_week`, `goal_month` and `entity` only when set.
  * Tags default to `[metric, <area>]` when `def.tags` is empty. The result parses back to the same
  * `MetricDef` (given the same path). Throws a RangeError for a malformed date (a caller bug).
  */

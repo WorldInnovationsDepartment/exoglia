@@ -1,4 +1,4 @@
-// The write path for notes (README "How the tool edits notes"). Plan commands that change a note:
+// The write path for notes (docs/plan.md "How the tool edits notes"). Plan commands that change a note:
 //
 //   1. refuse unless this clone is a note editor (`git config --local exo.editNotes true`);
 //   2. take the clone lock shared with sync.sh and refuse in an unsafe repository, as every write does;

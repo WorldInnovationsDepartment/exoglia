@@ -100,7 +100,7 @@ function ordered(rec: Record<string, unknown>, order: readonly string[]): Record
 
 /**
  * One record as one compact JSON line, with the trailing newline. Known fields come first in
- * the README order, then unknown extras in their original order. A supersede's inner event is
+ * the docs' order, then unknown extras in their original order. A supersede's inner event is
  * ordered like an event. Newlines inside strings are escaped by JSON, never written raw; so are U+2028, U+2029 and U+0085.
  */
 export function serializeRecord(record: AnyRecord): string {

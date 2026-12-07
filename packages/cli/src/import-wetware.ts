@@ -4,7 +4,7 @@
 // No fs, no git, no clock: the command (commands/import.ts) supplies the export text, the vault,
 // the time and an id factory, takes the lock and writes the plan with applyWrite().
 //
-// The mapping and the time rules are README "exo import wetware". In short:
+// The mapping and the time rules are docs/commands.md "exo import wetware". In short:
 //   exercises (reps)          entity records under gym.set, name = name_key, with tags
 //   exercises (timed, used)   a metric resolved by name (exact only), else --map, else sport.<slug>
 //   workout entries           gym.set events (sets) or events of the timed exercise's metric
@@ -465,7 +465,7 @@ function utcDateOf(instant: string): string {
   return normalizeInstant(instant)!.slice(0, 10);
 }
 
-/** `ts` per the README: created_at when its UTC date is entry_date, else 12:00 Kyiv on entry_date. */
+/** `ts` per the docs: created_at when its UTC date is entry_date, else 12:00 Kyiv on entry_date. */
 export function wetwareTs(entryDate: string, createdAt: string): string {
   const created = normalizeInstant(createdAt);
   if (created === null) throw new Error(`not an instant: ${createdAt}`);

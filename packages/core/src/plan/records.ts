@@ -1,4 +1,4 @@
-// Plan records read from note front matter (README "Plan notes"). A note takes part in the plan when
+// Plan records read from note front matter (docs/plan.md "Plan notes"). A note takes part in the plan when
 // its front matter carries `plan` with one of five values: root (the vision), year, project,
 // trackers, none.
 // This module checks each note's own properties; links between notes are resolved in build.ts.

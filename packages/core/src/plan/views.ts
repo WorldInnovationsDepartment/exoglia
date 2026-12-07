@@ -1,4 +1,4 @@
-// The plan as rows for the SQL views (README "Plan views"). A projection of the plan model, so
+// The plan as rows for the SQL views (docs/plan.md "Plan views"). A projection of the plan model, so
 // queries, listings and the Map agree.
 
 import type { Plan } from "./model.ts";

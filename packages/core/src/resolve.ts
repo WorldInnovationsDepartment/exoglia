@@ -1,4 +1,4 @@
-// The resolved view (README "Resolved view"):
+// The resolved view (docs/format.md "Resolved view"):
 // 1. Collect `event` records by id (a duplicate id keeps the first seen and is reported).
 // 2. Apply `supersede`: for each target the supersede with the greatest id wins.
 // 3. Apply `delete`: a deleted event is dropped for good, whatever supersedes exist.

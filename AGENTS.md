@@ -2,9 +2,15 @@
 
 ## Tests
 
-- **Run the full suite (`bun test`) only when all tasks of the change are done**, once, before
-  release or archive. It takes about 13 minutes, mostly the metrics CLI tests, which have nothing to
-  do with most changes.
+- **Run the full suite (`bun test`) only for a big change**, once, when all its tasks are done and
+  before release or archive. It takes about 13 minutes, mostly the metrics CLI tests, which have
+  nothing to do with most changes.
+  - Big: a change to `packages/core`, behaviour in more than one package or CLI area, the record
+    format, locking or sync, or a dependency upgrade.
+  - Small (docs, comments, test names, one command or one plugin view, a message's wording): run
+    only the tests that cover what changed. Find them with `grep` for the changed strings and
+    names, and always include `bun test packages/cli/test/readme.test.ts` when `README.md` or
+    `docs/` changed. Say in the message which tests ran and why that is enough.
 - While working, run only the test files the change touches, for example:
   - core plan model: `bun test packages/core/test/plan`
   - one CLI area: `bun test packages/cli/test/plan-commands.test.ts` (or `tracker`, `refresh`,

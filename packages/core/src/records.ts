@@ -31,8 +31,8 @@ export const LOG_KINDS: readonly LogKind[] = ["event", "capture", "supersede", "
 export const REGISTRY_KINDS: readonly RegistryKind[] = ["entity", "alias", "alias-removed", "created", "merge", "merge-removed"];
 
 /**
- * Field order used by the serializer, per kind. Events and captures follow the README examples
- * (note `value` sits between `metric` and `attrs`); the others follow the README tables.
+ * Field order used by the serializer, per kind. Events and captures follow the docs' examples
+ * (note `value` sits between `metric` and `attrs`); the others follow the docs' tables.
  * Unknown extra fields are written after these, in the order they were read.
  */
 export const FIELD_ORDER: Readonly<Record<LogKind | RegistryKind, readonly string[]>> = {

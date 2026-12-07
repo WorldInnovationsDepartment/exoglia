@@ -1,4 +1,4 @@
-// `exo plan refresh` (README "The hourly refresh"): in a fixed order, pull every tracker source,
+// `exo plan refresh` (docs/plan.md "The hourly refresh"): in a fixed order, pull every tracker source,
 // send the status writes that task lines ask for, bring task lines in line with their tickets, add
 // lines for new own tickets, apply the tags (the sweep), rewrite the delegated blocks of the active
 // week and the Home links. A step that fails is named and does not stop the steps that do not

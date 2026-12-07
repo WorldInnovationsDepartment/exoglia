@@ -1,4 +1,4 @@
-// Credentials for tracker sources (README "Tracker credentials"). Read from the environment, then
+// Credentials for tracker sources (docs/plan.md "Tracker credentials"). Read from the environment, then
 // from one file outside every repository, `~/.config/exo/credentials` (`KEY=value` lines). Names:
 // `<SOURCE>_LINEAR_API_KEY` for a Linear source, `<SOURCE>_JIRA_API_KEY` and `<SOURCE>_JIRA_EMAIL`
 // for a Jira source, `<SOURCE>_NOTION_TOKEN` for a Notion source, where <SOURCE> is the source id in

@@ -1,6 +1,6 @@
 // `exo week new [--dry-run]`: creates the weekly note that follows the active one, with the open
 // tasks of the active week carried over, and marks the copied lines carried (`[>]`) in the active
-// note (README "exo week new"). Never overwrites a note; never commits.
+// note (docs/plan.md "exo week new"). Never overwrites a note; never commits.
 
 import { daysBetween, isoWeek, MAX_DAYS_AHEAD, MAX_REPORT_LINES, newWeekNote, nextIsoWeek, reportWeek, weekFacts, weekRange, writeReport } from "@exoglia/core";
 import { readFileSync } from "node:fs";

@@ -328,7 +328,7 @@ describe("exo log: writes", () => {
     expect(events(v)).toHaveLength(1);
   });
 
-  test("exact text of the README example batch, and its --json", async () => {
+  test("exact text of the docs example batch, and its --json", async () => {
     const v = makeVault({ now: "2026-11-19T16:50:02.000Z" });
     seedEntities(v, [{ name: "dumbbell bench press", aliases: ["dumbbell press"] }]);
     const r = await log(v, README_BATCH);

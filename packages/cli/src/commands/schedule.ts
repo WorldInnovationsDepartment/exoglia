@@ -1,4 +1,4 @@
-// `exo schedule install|remove|status` (README "The schedule"): two launchd jobs for the current
+// `exo schedule install|remove|status` (docs/plan.md "The schedule"): two launchd jobs for the current
 // user on the Mac. The hourly refresh runs `exo plan refresh`; the report job runs Claude Code
 // headless on Sunday at 22:00 with the plan skill's report conversation and an allowlist of the two
 // `exo week report` commands it needs. launchd runs a calendar job missed during sleep when the Mac

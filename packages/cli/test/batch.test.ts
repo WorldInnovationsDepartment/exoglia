@@ -341,7 +341,7 @@ describe("summary text", () => {
   });
 });
 
-test("Batch type accepts the README example", () => {
+test("Batch type accepts the docs example", () => {
   const b: Batch = {
     text: "dumbbell press 16x56, 8x68; boxing yesterday 90 min",
     dedupe: "tg:42:1001",

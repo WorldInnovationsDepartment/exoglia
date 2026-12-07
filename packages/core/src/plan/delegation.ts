@@ -1,4 +1,4 @@
-// Delegation (README "Trackers and delegated work"): who owns what, own tickets as task lines, the
+// Delegation (docs/plan.md "Trackers and delegated work"): who owns what, own tickets as task lines, the
 // sync of task lines with their tickets in both directions, and the delegated blocks of the week.
 // Pure: decisions only; the CLI sends the writes and edits the notes.
 
@@ -130,7 +130,7 @@ export type SyncAction =
   | { kind: "delegated-ticked"; ticket: Ticket; task: Task };
 
 /**
- * What the refresh does for each task line tied to a ticket (README "Status sync"). The last sync
+ * What the refresh does for each task line tied to a ticket (docs/plan.md "Status sync"). The last sync
  * record says what the line and the ticket were left in; a side that differs from it changed.
  */
 export function planLineSync(plan: Pick<Plan, "tasks" | "tracker">): SyncAction[] {

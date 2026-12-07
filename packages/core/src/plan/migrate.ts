@@ -1,4 +1,4 @@
-// The migration (README "Migration"): the inventory of task lists outside the plan, the selection of
+// The migration (docs/plan.md "Migration"): the inventory of task lists outside the plan, the selection of
 // lines to import, link rewriting for a moved note, and the entries of `Plan/Migration.md`. Pure.
 
 import type { NoteText } from "./build.ts";

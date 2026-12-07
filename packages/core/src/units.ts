@@ -1,4 +1,4 @@
-// Value types, units, conversion and range checks (README "Metric notes", value-type table and
+// Value types, units, conversion and range checks (docs/format.md "Metric notes", value-type table and
 // the `set` attribute rules). Pure functions; nothing here throws on user input.
 
 import type { Agg, MetricDef, Problem, Result, ValueType } from "./types.ts";
@@ -25,7 +25,7 @@ export const DEFAULT_AGG: Readonly<Record<ValueType, Agg>> = {
 /** One accepted input unit: canonical value = input × mul ÷ div. */
 export type InputUnit = { unit: string; mul: number; div: number };
 
-/** Accepted input units per dimensioned type, in the README's order (Latin, then Ukrainian). */
+/** Accepted input units per dimensioned type, in the docs' order (Latin, then Ukrainian). */
 export const INPUT_UNITS: Readonly<Record<DimensionedType, readonly InputUnit[]>> = {
   duration: [
     { unit: "min", mul: 1, div: 1 },

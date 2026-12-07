@@ -1,4 +1,4 @@
-// Shared types for @exoglia/core. Field names follow the README tables exactly.
+// Shared types for @exoglia/core. Field names follow the docs' tables exactly.
 // Records may carry unknown extra fields at runtime (forward compatibility); the reader keeps
 // them and the serializer writes them after the known fields. They are not part of these types.
 

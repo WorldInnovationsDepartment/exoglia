@@ -1,4 +1,4 @@
-// Line scanner for note bodies (README "Plan notes"). Reads headings, bold-only label lines,
+// Line scanner for note bodies (docs/plan.md "Plan notes"). Reads headings, bold-only label lines,
 // checkbox lines with their status, indentation, inline fields and links, and keeps every line's
 // bytes and line ending so that edits can rewrite single lines and leave the rest untouched.
 //

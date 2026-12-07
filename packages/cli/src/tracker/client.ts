@@ -1,4 +1,4 @@
-// One interface over Linear, Jira and Notion (README "Trackers"): read the watched tickets, look tickets up
+// One interface over Linear, Jira and Notion (docs/plan.md "Trackers"): read the watched tickets, look tickets up
 // by key, find the target state of a write, change a state, find users, create and update tickets.
 
 import type { Person, TicketSnapshot, TrackerSource } from "@exoglia/core";

@@ -102,7 +102,7 @@ describe("event records", () => {
     expect(view.warnings).toEqual([]);
   });
 
-  test("the README example event is valid", () => {
+  test("the docs example event is valid", () => {
     expect(validateEvent(goodEvent)).toEqual({ ok: true, value: goodEvent as never });
   });
 

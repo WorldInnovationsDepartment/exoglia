@@ -141,7 +141,7 @@ describe("the leftover sweep takes only what an exo write left behind", () => {
         expect(r.stderr).toBe(
           `exo: warning: ${HERMESA} was not committed and is left as it is (not staged): a committed line was changed or removed (line 2). ` +
             `Look at it with git diff -- ${HERMESA}; a changed committed line is restored with git checkout -- ${HERMESA}; ` +
-            `an invalid uncommitted line is removed by hand (README "When something goes wrong").\n`,
+            `an invalid uncommitted line is removed by hand (docs/operations.md "When something goes wrong").\n`,
         );
         expect(events(v)).toHaveLength(n);
       }

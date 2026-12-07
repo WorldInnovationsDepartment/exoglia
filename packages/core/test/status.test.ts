@@ -21,7 +21,7 @@ test("180 of 210 boxing minutes in the current ISO week: 30 remaining, with that
   });
 });
 
-test("README example renders exactly (largest goal first)", () => {
+test("docs example renders exactly (largest goal first)", () => {
   const r = computeStatus({
     events: [ev("2026-11-23", "sport.boxing", 90)],
     metrics: [basket, boxing],

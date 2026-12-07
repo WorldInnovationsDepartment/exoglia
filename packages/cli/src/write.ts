@@ -347,7 +347,7 @@ export function renderLeftOut(f: { path: string; reason: string }): string {
   return (
     `exo: warning: ${f.path} was not committed and is left as it is (not staged): ${f.reason}. ` +
     `Look at it with git diff -- ${f.path}; a changed committed line is restored with git checkout -- ${f.path}; ` +
-    `an invalid uncommitted line is removed by hand (README "When something goes wrong").`
+    `an invalid uncommitted line is removed by hand (docs/operations.md "When something goes wrong").`
   );
 }
 

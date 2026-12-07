@@ -1,4 +1,4 @@
-// The per-clone lock shared with the vault's sync.sh. Protocol (README "Locking and sync";
+// The per-clone lock shared with the vault's sync.sh. Protocol (docs/operations.md "Locking and sync";
 // sync.sh is the reference implementation, keep the two identical):
 //
 //   lock dir   <git-dir>/exo.lock.d, taken with a plain atomic mkdir

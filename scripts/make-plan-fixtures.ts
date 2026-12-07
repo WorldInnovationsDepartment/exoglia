@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds fixtures/vault-plan/, the sample vault of the plan (README "Plan notes" and the plan
+// Builds fixtures/vault-plan/, the sample vault of the plan (docs/plan.md "Plan notes" and the plan
 // commands). It is shaped like the real vault: the vision, a year note with its GPS, personal
 // goals, two quarters and three months, project notes with a Roadmap and their INBOX.md (two
 // projects in one folder, one with its own inbox), Plan/INBOX.md, twelve weekly notes (2026-W37 …
@@ -11,7 +11,7 @@
 //
 //   bun run scripts/make-plan-fixtures.ts     rewrite fixtures/vault-plan/
 //
-// The README examples read this vault with EXO_NOW=2026-11-23T10:00:00.000Z: Monday of 2026-W48.
+// The docs examples read this vault with EXO_NOW=2026-11-23T10:00:00.000Z: Monday of 2026-W48.
 
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

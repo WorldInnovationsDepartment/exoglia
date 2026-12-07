@@ -1,4 +1,4 @@
-// Pure edits of note text (README "How the tool edits notes"). Each function takes a note's text and
+// Pure edits of note text (docs/plan.md "How the tool edits notes"). Each function takes a note's text and
 // returns the new text together with the lines it removed (indices in the old text) and inserted
 // (indices in the new text). Every other line is kept byte for byte, line ending included: the old
 // lines without `removed` equal the new lines without `inserted`, in order.

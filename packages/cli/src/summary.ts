@@ -1,4 +1,4 @@
-// Text that agents relay to the user as is: the logging summary (README "exo log", grouped by
+// Text that agents relay to the user as is: the logging summary (docs/commands.md "exo log", grouped by
 // metric and date, then by entity), the confirmation questions, and the error list.
 // Pure string building; `exo undo` can reuse `renderEventGroups` to list what it removed.
 
@@ -91,7 +91,7 @@ export interface LoggedSummaryInput {
   syncLine?: string;
 }
 
-/** The README's success text. With `capture: null` it is the would-be summary of a dry run. */
+/** The docs' success text. With `capture: null` it is the would-be summary of a dry run. */
 export function renderLoggedSummary(s: LoggedSummaryInput): string {
   const lines: string[] = [];
   const count = plural(s.events.length, "event");
@@ -121,7 +121,7 @@ export function renderDecision(d: Decision): string {
 }
 
 /**
- * The README's confirmation text. `proposal: null` is the dry-run form: the same questions, with
+ * The docs' confirmation text. `proposal: null` is the dry-run form: the same questions, with
  * a note that nothing was parked.
  */
 export function renderPendingMessage(proposal: string | null, decisions: readonly Decision[]): string {

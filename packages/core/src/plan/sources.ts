@@ -1,4 +1,4 @@
-// Where the plan's sources are in a vault (README "Where plan notes are searched"). The CLI walks the
+// Where the plan's sources are in a vault (docs/plan.md "Where plan notes are searched"). The CLI walks the
 // disk and the plugin asks Obsidian's file list; both apply these rules, so both build the plan from
 // the same notes.
 

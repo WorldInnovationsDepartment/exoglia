@@ -1,5 +1,5 @@
 // `exo task`: add a task, change its status, move it between the week and an inbox, apply the move
-// tags, and import task lines from notes outside the plan (README "Tasks").
+// tags, and import task lines from notes outside the plan (docs/plan.md "Tasks").
 //
 //   exo task add "<text>" [--project <p> | --circle <c>] [--inbox] [--day | --on <date>] [--due <date>] [--owner <name>]
 //   exo task done|start|drop|reopen <handle | part of the text>

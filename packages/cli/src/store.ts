@@ -42,7 +42,7 @@ const byPath = <T extends { path: string }>(a: T, b: T): number => (a.path < b.p
 
 /**
  * The stderr line of the reading commands for one reader problem: "skipped" only when a line
- * really was left out (README "Resolved view").
+ * really was left out (docs/format.md "Resolved view").
  */
 export function readerWarning(p: Pick<Problem, "code" | "message">): string {
   return READ_ANYWAY_CODES.has(p.code)

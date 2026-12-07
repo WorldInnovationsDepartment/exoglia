@@ -19,7 +19,7 @@ test("boxing goal 210 with 180 minutes this ISO week: 180 / 210 min, 30 left", a
   expect(r.stdout.split("\n")[0]).toBe("Week 2026-W48 (Nov 23-29)");
 });
 
-test("the README example, byte for byte", async () => {
+test("the docs example, byte for byte", async () => {
   const v = makeVault();
   seedEvents(v, [ev({ metric: "sport.boxing", date: "2026-11-23", value: 90 })]);
   const r = await v.exo(["status"]);

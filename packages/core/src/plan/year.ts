@@ -1,4 +1,4 @@
-// The cascade's notes (README "The vision" and "Year notes"): the vision's someday and five-year
+// The cascade's notes (docs/plan.md "The vision" and "Year notes"): the vision's someday and five-year
 // goals, and a year note's GPS goal, priorities and personal goals with their strategies, calendar
 // quarters with their focus and commitments, and months with their rocks. Pure; never throws.
 //
@@ -34,7 +34,7 @@ export const MONTH_NAMES = [
 ] as const;
 export const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
-/** Method notes by level (README "Method lines"). */
+/** Method notes by level (docs/plan.md "Method lines"). */
 export const METHOD_NOTES = {
   root: "How to set goals",
   year: "How to plan a year",

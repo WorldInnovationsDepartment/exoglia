@@ -1,4 +1,4 @@
-// Finds the plan's sources in the vault (README "Where plan notes are searched"): notes with a `plan`
+// Finds the plan's sources in the vault (docs/plan.md "Where plan notes are searched"): notes with a `plan`
 // property anywhere outside the excluded folders, the notes of the weekly notes folder, the inboxes
 // of the projects and `Plan/INBOX.md`, and the tracker log. Core parses them; this module only
 // lists and reads.

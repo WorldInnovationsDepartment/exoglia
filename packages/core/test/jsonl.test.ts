@@ -5,7 +5,7 @@ import { cap, del, ev, ids, sup } from "./helpers/records.ts";
 
 const FILE = "Metrics/events/2026-11/relay.jsonl";
 
-// The README example, verbatim.
+// The docs example, verbatim (docs/format.md).
 const README_LINES = [
   `{"kind":"capture","id":"01KAM8X0000000000000000000","recorded_at":"2026-11-19T16:50:02.000Z","src":"relay","text":"dumbbell press 16x56, 8x68; boxing yesterday 90 min","dedupe_key":"tg:42:1001"}`,
   `{"kind":"event","id":"01KAM8X0000000000000000001","ts":"2026-11-19T16:42:00.000Z","recorded_at":"2026-11-19T16:50:02.000Z","tz":"Europe/Kyiv","date":"2026-11-19","metric":"gym.set","attrs":{"exercise":"dumbbell bench press","set_index":1,"reps":16,"kg":56},"src":"relay","session":"01KAM8X0000000000000000009","capture":"01KAM8X0000000000000000000","dedupe_key":"tg:42:1001:1"}`,
@@ -18,7 +18,7 @@ function codesAt(problems: { code: string; line?: number; file?: string }[]): st
 }
 
 describe("reader", () => {
-  test("reads the README example with no problems", () => {
+  test("reads the docs example with no problems", () => {
     const r = parseEventFile(README_TEXT, FILE);
     expect(r.problems).toEqual([]);
     expect(r.records.map((x) => [x.record.kind, x.line, x.file])).toEqual([
@@ -119,12 +119,12 @@ describe("reader", () => {
 });
 
 describe("serializer", () => {
-  test("round-trips the README example byte for byte", () => {
+  test("round-trips the docs example byte for byte", () => {
     const r = parseEventFile(README_TEXT, FILE);
     expect(serializeRecords(r.records.map((x) => x.record))).toBe(README_TEXT);
   });
 
-  test("writes the README key order regardless of input order, extras last", () => {
+  test("writes the docs key order regardless of input order, extras last", () => {
     const shuffled = `{"src":"relay","future":1,"text":"t","recorded_at":"2026-11-19T16:50:02.000Z","id":"01KAM8X0000000000000000000","kind":"capture"}\n`;
     const [rec] = parseEventFile(shuffled, FILE).records;
     expect(serializeRecord(rec!.record)).toBe(

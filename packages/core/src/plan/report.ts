@@ -1,4 +1,4 @@
-// The Sunday report (README "The Sunday report"): the facts of one week, and the section the agent
+// The Sunday report (docs/plan.md "The Sunday report"): the facts of one week, and the section the agent
 // writes into that week's note. Pure.
 
 import { addDays, isDate, isoWeek, weekRange } from "../time.ts";

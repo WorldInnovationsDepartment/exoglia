@@ -1,4 +1,4 @@
-// Name folding and similarity (README "Name resolution"). Deterministic, no language model.
+// Name folding and similarity (docs/format.md "Name resolution"). Deterministic, no language model.
 
 const MARK_RE = /\p{M}/u;
 const LATIN_RE = /\p{Script=Latin}/u;

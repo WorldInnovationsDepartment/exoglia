@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Builds the sample vault used by the README examples, or a writable copy of it.
+// Builds the sample vault used by the docs' examples, or a writable copy of it.
 //
 //   bun run scripts/make-fixtures.ts                regenerate fixtures/vault/Metrics/{events,registry}
 //   bun run scripts/make-fixtures.ts --demo <dir>   copy fixtures/vault into a fresh git repository at <dir>
@@ -10,7 +10,7 @@
 // notes into it, drives the real CLI (`exo log`, `fix`, `undo`) with a fixed EXO_NOW per
 // step and EXO_NO_SYNC=1, switching `exo.writer` between `mac` and `relay`, and copies the
 // resulting Metrics/ tree into fixtures/vault/. Every line in the fixtures was therefore written by
-// the tool. Ids differ between runs; nothing in the README shows them.
+// the tool. Ids differ between runs; nothing in the docs shows them.
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,7 +56,7 @@ function git(cwd: string, env: Record<string, string>, ...args: string[]): strin
  * sets the writer id `demo` and the zone Europe/Kyiv, and commits the files. Returns `dir`.
  * Used by `--demo` and by packages/cli/test/readme.test.ts.
  */
-/** The sample plan vault (README "Plan"), copied by `--demo-plan`. */
+/** The sample plan vault (docs/plan.md "Plan"), copied by `--demo-plan`. */
 export const PLAN_FIXTURE_VAULT = join(ROOT, "fixtures", "vault-plan");
 
 /**

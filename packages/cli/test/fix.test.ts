@@ -324,7 +324,7 @@ describe("exo fix", () => {
   });
 });
 
-describe("exo fix re-derives session and set_index of a set that moves (README \"Sessions and set index\")", () => {
+describe("exo fix re-derives session and set_index of a set that moves (docs/format.md \"Sessions and set index\")", () => {
   const set = (exercise: string, reps: number, at: string) => ({ metric: "gym.set", attrs: { exercise, reps, kg: 50 }, at });
   /** 2026-11-21: bench ×2 and dips ×1 (one session); 2026-11-23: bench ×1 (another session). */
   async function twoDays(): Promise<{ v: TestVault; sat: Rec[]; mon: Rec }> {

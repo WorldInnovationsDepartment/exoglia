@@ -1,6 +1,6 @@
 // The Jira Cloud client: REST v3 with Basic auth (e-mail and API token), the enhanced JQL search
 // `/rest/api/3/search/jql` with `nextPageToken` pagination (the old `/rest/api/3/search` is being
-// removed), transitions with `expand=transitions.fields`. README "Jira" records what was checked.
+// removed), transitions with `expand=transitions.fields`. docs/plan.md "Jira" records what was checked.
 
 import { jiraStateType, personName, safeTitle, type Person, type TicketSnapshot, type TrackerSource, type WatchRule } from "@exoglia/core";
 import type { NewTicket, Target, TicketChange, TrackerClient } from "./client.ts";
