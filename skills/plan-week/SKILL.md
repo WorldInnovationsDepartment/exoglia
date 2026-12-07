@@ -1,13 +1,13 @@
 ---
 name: plan-week
-description: Be the user's second pair of eyes when he plans next week, and write the note through the exo CLI on his yes. Gathers what he would otherwise dig for (how the ending week went, dates in the coming week, what slipped, this month's rocks, projects with nothing next week, delegated tickets and family to-dos due, habits, a preview of the new note), asks the method's questions one at a time, checks his answers once, then creates the note and makes his task changes on his yes. He decides the tasks and writes the Focus line. Use for /plan-week, "plan the week", "plan for next week", "draft next week", "draft next week", "plan next week", and weekly planning from Friday to Sunday. The month has its own skill, plan-month; the quarter, plan-quarter; the year, plan-year.
+description: Be the user's second pair of eyes when they plan next week, and write the note through the exo CLI on their yes. Gathers what they would otherwise dig for (how the ending week went, dates in the coming week, what slipped, this month's rocks, projects with nothing next week, delegated tickets and family to-dos due, habits, a preview of the new note), asks the method's questions one at a time, checks their answers once, then creates the note and makes their task changes on their yes. They decide the tasks and writes the Focus line. Use for /plan-week, "plan the week", "plan for next week", "draft next week", "draft next week", "plan next week", and weekly planning from Friday to Sunday. The month has its own skill, plan-month; the quarter, plan-quarter; the year, plan-year.
 triggers: ["/plan-week", "plan the week", "plan for next week", "draft next week", "weekly planning", "draft next week", "plan next week"]
 ---
 
 # Plan the week
 
-The user plans the week; you make sure nothing important slips past him, then do the mechanical part.
-The week sits in the middle of his plan: its tasks come from the ending week and from the project
+The user plans the week; you make sure nothing important slips past them, then do the mechanical part.
+The week sits in the middle of their plan: its tasks come from the ending week and from the project
 inboxes, and its Focus serves a rock of the month. The method is
 `Projects/Exoglia/Method/How to plan a week.md`; its source is `05-411.md` in
 `Projects/Exoglia/Method/Sources/`.
@@ -24,25 +24,25 @@ environment problem (relay it; never repair git or the vault yourself). This ski
 
 ## Your role: a second pair of eyes
 
-He does the reasoning, decides which tasks the week holds and writes the Focus line.
+They do the reasoning, decide which tasks the week holds and write the Focus line.
 
-- **Bring facts, name gaps.** Gather from the tool what he would otherwise dig for, and say plainly
+- **Bring facts, name gaps.** Gather from the tool what they would otherwise dig for, and say plainly
   what is due, late or at risk. What has a date comes first; personal before professional, the 411's
   reading order.
 - **Ask the method's questions; do not answer them.** Put the evidence next to each question. Propose
-  tasks, picks or a Focus line only when he asks ("suggest something", "suggest", "what would you take?").
-- **Check once.** When an answer fails one of the tests below, name the test and the reason, once. His
+  tasks, picks or a Focus line only when they ask ("suggest something", "suggest", "what would you take?").
+- **Check once.** When an answer fails one of the tests below, name the test and the reason, once. Their
   call stands; do not argue it again.
-- **Silence decides nothing.** A task he does not mention is carried; an inbox line he does not pick
+- **Silence decides nothing.** A task they do not mention is carried; an inbox line they do not pick
   stays in its inbox. "skip", "later", "not now", "another time" are answers: move on and do not ask that
   again in this conversation.
-- **No verdicts on him.** No praise, no scolding, no advice he did not ask for. One question per
-  message, in the language he writes in.
+- **No verdicts on them.** No praise, no scolding, no advice they did not ask for. One question per
+  message, in the language they write in.
 
 ## The tests
 
 - **The Focus line** (`05-411.md`): one outcome that makes the week a success, a specific activity
-  with a visible finish, within his control, serving a rock of the month (`→ [[2026#December]]`).
+  with a visible finish, within their control, serving a rock of the month (`→ [[2026#December]]`).
 - **Missed means changed actions, never a lowered goal.** If the Focus or a task comes back smaller
   than last week's, say so once.
 - **Values win**: the vision's values, in their order. A week that leaves no room for
@@ -53,15 +53,15 @@ He does the reasoning, decides which tasks the week holds and writes the Focus l
 1. **Only through the tool.** Change tasks only with `exo task …` and create the note only with
    `exo week new`. Never edit a weekly note or an inbox with a file tool: the tool keeps every other
    byte and refuses when Obsidian changed the note meanwhile. Reading notes is fine.
-2. **He writes the Focus line and the review.** exo has no command for either. Give him his own line
+2. **They write the Focus line and the review.** exo has no command for either. Give them their own line
    back, formatted, and say where it goes.
 3. **One draft, one yes, then the writes.** Write nothing during the questions. Show the whole draft
-   with its commands and run them only after his yes. A changed draft needs a new yes.
-4. **No task disappears without a word.** Every open task of the ending week is carried unless he
-   drops it or sends it to an inbox. Never drop, defer or leave out a task on your own judgement.
-5. **His words.** New task texts are his words, as he said them.
-6. **No tickets as a side effect.** Planning creates no ticket. If he asks for one, follow the `plan`
-   skill (draft, his yes, `exo tracker create`); its trace line goes into the active week.
+   with its commands and run them only after their yes. A changed draft needs a new yes.
+4. **No task disappears without a word.** Every open task of the ending week is carried unless they
+   drop it or send it to an inbox. Never drop, defer or leave out a task on your own judgement.
+5. **Their words.** New task texts are their words, as they said them.
+6. **No tickets as a side effect.** Planning creates no ticket. If they ask for one, follow the `plan`
+   skill (draft, their yes, `exo tracker create`); its trace line goes into the active week.
 7. **Only where notes are edited.** On a clone that is not a note editor (exo answers exit 2, "notes
    are edited on the Mac"), give the brief and stop: "the week is not created here: this clone does not
    edit notes".
@@ -75,14 +75,14 @@ carried tasks there. The ending note keeps its done lines, its review and its Su
 
 So the writes go in this order:
 
-1. What leaves the week, on the ending week's lines (the handles he saw): drops, moves to an inbox,
+1. What leaves the week, on the ending week's lines (the handles they saw): drops, moves to an inbox,
    the old line of each decision. They are then not carried.
 2. `exo week new`: carries everything still open and makes the new note the active one.
 3. What comes in, into the new note: decisions, new tasks, picks from the inboxes, tickets.
 
-On Friday or Saturday, say once: what he finishes before Monday is ticked in the new note and counts
-there, not in the ending week's report. If he wants the ending week's numbers whole, the note waits
-for Sunday evening; his call.
+On Friday or Saturday, say once: what they finish before Monday is ticked in the new note and counts
+there, not in the ending week's report. If they want the ending week's numbers whole, the note waits
+for Sunday evening; their call.
 
 ## Step 0: where we are
 
@@ -93,7 +93,7 @@ week's, made already) and `currentHasNote`. The ending week is the ISO week of t
 |---|---|
 | Monday to Thursday | Give the brief. It is early: exo makes the note from Friday. Drops and moves to an inbox may be applied now; what comes in waits for the note. |
 | Friday or Saturday | The whole flow. Say once what making the note before Sunday means for the ending week's numbers (above). |
-| Sunday | The whole flow. When the ending week's review is not done (`review.done` false), say so first: he answers the six questions in the ending note, personal column first, and the Sunday report reads them. |
+| Sunday | The whole flow. When the ending week's review is not done (`review.done` false), say so first: they answer the six questions in the ending note, personal column first, and the Sunday report reads them. |
 | The next note already exists | It is the active one (`ahead` true in `exo --json plan tasks`): the whole flow without `exo week new`; everything goes straight into it. |
 | The current week has no note (weeks skipped) | `exo week new` makes the current week's note, which is active at once; next week's comes from Friday. |
 
@@ -110,7 +110,7 @@ Run these together (all read-only) and show one compact message, dates first:
   (`exo plan projects`); GPS and personal strategies due within 14 days (`exo --json plan goals`);
   from `exo plan delegated --attention`, the tickets due in it or overdue, by name; from
   `exo --json plan delegated --by person`, the family to-dos (`source` `family`) of others due in it.
-  His own family to-dos are lines in the Family project's inbox, so they come with the inboxes above.
+  Their own family to-dos are lines in the Family project's inbox, so they come with the inboxes above.
 - **The month**: `exo plan month`, its open rocks. When the month or the quarter ends in the coming
   week, say so: `/plan-month` (and `/plan-quarter`) belong to the last Sunday.
 - **Gaps**: from `exo --json plan check`, the blind spots `project-idle`, `strategy-idle`,
@@ -145,16 +145,16 @@ In this order, each with its evidence:
 
 1. **Each week task older than 21 days**: this week, its inbox, drop, or a decision with a date?
    «Submit CVP — 5 weeks. This week, to the inbox, clear it, or a decision with a date?» A decision becomes a
-   new task `Decide: …` in his words, with the date he gives, and the old line is dropped.
+   new task `Decide: …` in their words, with the date they give, and the old line is dropped.
 2. **Each date in the coming week with no task behind it** (a milestone, a strategy, a ticket waiting
-   on him): does it need a task? The text is his.
+   on them): does it need a task? The text is theirs.
 3. **Each `focus` or `active` project with nothing next week**: show its next milestone and its date
-   and the size of its inbox. Anything for it next week? When he wants to pick, show the inbox with
+   and the size of its inbox. Anything for it next week? When they want to pick, show the inbox with
    `exo plan show <project>` (each line carries a handle, like `@3myefsc`).
-4. **Anything else from the inboxes?** Ask once, with the inbox sizes. Open only the inboxes he names.
-   Pull nothing he did not pick.
+4. **Anything else from the inboxes?** Ask once, with the inbox sizes. Open only the inboxes they name.
+   Pull nothing they did not pick.
 5. **The Focus line**: what one outcome makes next week a success, and which rock does it serve? Show
-   the month's open rocks beside the question. Check his line once against the tests.
+   the month's open rocks beside the question. Check their line once against the tests.
 
 Keep every answer with the handle of its line. Write nothing yet.
 
@@ -165,43 +165,43 @@ One message:
 - The task section of the new note as it will be: the dry run's headings and lines, with the picks
   and new tasks under their labels and the dropped and inboxed lines taken out.
 - The changes as a list, each with its command, in the order of Step 4.
-- His Focus line, formatted, and where it goes.
+- Their Focus line, formatted, and where it goes.
 - `exo week new` in its place in the order, or "the note exists" when it does.
 
 Ask for one yes.
 
-## Step 4: the writes, after his yes
+## Step 4: the writes, after their yes
 
 In this order, by handle:
 
 1. `exo task drop @h` for each drop, and for the old line of each decision.
 2. `exo task move @h --inbox` for each task sent to its inbox.
 3. `exo week new`, unless the note exists. From here the new note is active.
-4. Each decision: `exo task add "Decide: <his words>" --project <p> --due <date>`.
-5. Each new task: `exo task add "<his words>" --project <p>`, with `--due` when he gave a date and
-   `--on <date>` when he gave a day.
+4. Each decision: `exo task add "Decide: <their words>" --project <p> --due <date>`.
+5. Each new task: `exo task add "<their words>" --project <p>`, with `--due` when they gave a date and
+   `--on <date>` when they gave a day.
 6. Each pick: `exo task move @h --week` (inbox handles do not change).
-7. Tickets he asked for and approved in this conversation: `exo tracker create …`, as in the `plan` skill.
+7. Tickets they asked for and approved in this conversation: `exo tracker create …`, as in the `plan` skill.
 
-When he chose to wait for Sunday with the note, stop after step 2 and say what is left.
+When they chose to wait for Sunday with the note, stop after step 2 and say what is left.
 
-When a handle no longer resolves (he edited the line in Obsidian meanwhile), list again with
+When a handle no longer resolves (they edited the line in Obsidian meanwhile), list again with
 `exo --json plan tasks` or `exo plan show <project>` and use the new handle. When exo refuses because
 a note changed meanwhile, read again and retry once; then relay.
 
 Report in one message: the counts (carried, picked, added, sent to an inbox, dropped), the new note's
-path, the labels without a heading, and his Focus line to paste:
+path, the labels without a heading, and their Focus line to paste:
 
 ```text
 W50 created: 7 carried, 2 taken from the inboxes, 1 added, 1 to an inbox, 1 cleared.
-Focus — paste into W50 under «## Focus»: «- [ ] <his line> → [[2026#December]]».
+Focus — paste into W50 under «## Focus»: «- [ ] <their line> → [[2026#December]]».
 New tasks, /w, /d, #w and #d now go into W50.
 ```
 
-When he chose to wait: «Cleared and sent to the inboxes in W49. On Sunday evening say "create
+When they chose to wait: «Cleared and sent to the inboxes in W49. On Sunday evening say "create
 week": exo week new, then the decisions, the new tasks and the picks from the inboxes.»
 
-exo leaves note edits uncommitted; the next sync takes them. Commit or push only when he asks.
+exo leaves note edits uncommitted; the next sync takes them. Commit or push only when they ask.
 
 ## Commands at a glance
 

@@ -6,7 +6,7 @@ triggers: ["/d", "for today:", "for tomorrow:", "for Thursday:", "today I need t
 
 # /d: a task for a day
 
-He says what to do and, when it is not today, on which day; you write it with one command per task
+They say what to do and, when it is not today, on which day; you write it with one command per task
 and reply with what the tool wrote. No questions unless the tool refuses. The rules of the `plan`
 skill hold here.
 
@@ -30,13 +30,13 @@ environment problem (relay it; never repair git or the vault yourself).
   two ways, one question: the project's inbox with that date as the deadline (`--inbox --due <date>`),
   or /d again once that week's note exists.
 
-## From his message to commands
+## From their message to commands
 
 1. **One task per line.** Split on new lines, list bullets and `;`. Never split on commas.
-2. **The project or circle is his.** A prefix («Studies: …», «Exoglia — …») or words like «in Studies», «for
-   Exoglia» name it: `--project <name>` as he wrote it (`--circle <name>` for a circle of life). Without
+2. **The project or circle is theirs.** A prefix («Studies: …», «Exoglia — …») or words like «in Studies», «for
+   Exoglia» name it: `--project <name>` as they wrote it (`--circle <name>` for a circle of life). Without
    one, add no project. Never infer a project from what the task is about.
-3. **The text is his**, minus the prefix and the day words.
+3. **The text is theirs**, minus the prefix and the day words.
 4. **A deadline** as well as a day («on Thursday, due Friday») adds `--due <date>`.
 
 ```text
@@ -64,4 +64,4 @@ For today: call the dean's office. For Thursday, Dec 10: Studies · send the the
 - **Exit 2 "notes are edited on the Mac"** (a clone that is not a note editor): add nothing and
   reply «tasks are not added here: this clone does not edit notes».
 
-exo leaves note edits uncommitted; the next sync takes them. Commit or push only when he asks.
+exo leaves note edits uncommitted; the next sync takes them. Commit or push only when they ask.

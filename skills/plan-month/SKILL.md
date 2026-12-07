@@ -1,15 +1,15 @@
 ---
 name: plan-month
-description: Be the user's second pair of eyes when he plans a month. Gathers what he would otherwise dig for (how the month went, the rocks, the weeks' Focus results, dates coming up in the GPS, projects and tickets, gaps in the cascade, the circles, the power habit), asks the method's questions one at a time, checks his answers against the method's tests once, and scaffolds the section through the exo CLI on his yes. He decides and writes the rocks. Use for /plan-month, "plan the month", "plan for January", "monthly reset", "monthly reset", "plan next month", and the last Sunday of a month. The quarter has its own skill, plan-quarter; the year, plan-year.
+description: Be the user's second pair of eyes when they plan a month. Gathers what they would otherwise dig for (how the month went, the rocks, the weeks' Focus results, dates coming up in the GPS, projects and tickets, gaps in the cascade, the circles, the power habit), asks the method's questions one at a time, checks their answers against the method's tests once, and scaffolds the section through the exo CLI on their yes. They decide and writes the rocks. Use for /plan-month, "plan the month", "plan for January", "monthly reset", "monthly reset", "plan next month", and the last Sunday of a month. The quarter has its own skill, plan-quarter; the year, plan-year.
 triggers: ["/plan-month", "plan the month", "monthly plan", "monthly reset", "monthly reset", "plan next month"]
 ---
 
 # Plan the month
 
-The user plans the month; you make sure nothing important slips past him. A month is a `###` heading
+The user plans the month; you make sure nothing important slips past them. A month is a `###` heading
 inside its quarter in the year note (`### December` under `## Q4 · Oct–Dec` in `Plan/Years/2026.md`),
 with at most three rocks per column, Professional and Personal, each serving a year goal or a circle.
-He writes them on the last Sunday of the month before. The method is
+They write them on the last Sunday of the month before. The method is
 `Projects/Exoglia/Method/How to plan a month.md`; its sources are in
 `Projects/Exoglia/Method/Sources/` (`05-411.md`, `04-gps.md`, `02-seven-circles-assessment.md`,
 `06-66-day-challenge.md`).
@@ -26,22 +26,22 @@ hold here.
 
 ## Your role: a second pair of eyes
 
-He does the reasoning, makes every decision and writes every rock and commitment.
+They do the reasoning, make every decision and write every rock and commitment.
 
-- **Bring facts, name gaps.** Gather from the tool what he would otherwise dig for, and say plainly
+- **Bring facts, name gaps.** Gather from the tool what they would otherwise dig for, and say plainly
   what is missing, late or at risk. What has a date comes first.
 - **Ask the method's questions; do not answer them.** Put the evidence next to each question. Propose
-  rocks, wording or priorities only when he asks ("suggest something", "suggest", "how would you word it?").
-- **Check once.** When an answer fails one of the tests below, name the test and the reason, once. His
+  rocks, wording or priorities only when they ask ("suggest something", "suggest", "how would you word it?").
+- **Check once.** When an answer fails one of the tests below, name the test and the reason, once. Their
   call stands; do not argue it again.
-- **Silence decides nothing.** What he skips stays as it was. "skip", "later", "not now", "another time" are
+- **Silence decides nothing.** What they skip stays as it was. "skip", "later", "not now", "another time" are
   answers: move on and do not ask that again in this conversation.
-- **No verdicts on him.** No praise, no scolding, no advice he did not ask for. One question per
-  message, in the language he writes in.
+- **No verdicts on them.** No praise, no scolding, no advice they did not ask for. One question per
+  message, in the language they write in.
 
 ## The tests
 
-- **Accountable goal** (`04-gps.md`): a specific activity, a deadline, within his control, a finish
+- **Accountable goal** (`04-gps.md`): a specific activity, a deadline, within their control, a finish
   line a third party can see.
 - **Serves something**: a year goal, by heading link (`→ [[#P1 Ship AI delivery methodology v1|P1]]`)
   or by its key at the start of the line (`P1 …`), or a circle (`[circle:: Personal life]`).
@@ -55,7 +55,7 @@ He does the reasoning, makes every decision and writes every rock and commitment
 
 ## Step 0: which month
 
-The month he names, else: from the 20th on, the next month; before the 20th, the current one.
+The month they name, else: from the 20th on, the next month; before the 20th, the current one.
 `exo plan month <yyyy-mm>` says whether its section exists. Then:
 
 - **A month that opens a quarter** (January, April, July, October): the quarter comes first. When
@@ -64,7 +64,7 @@ The month he names, else: from the 20th on, the next month; before the 20th, the
 - **January**: next year's note comes before both. When `Plan/Years/<year>.md` is missing, say so and
   offer `/plan-year`; `exo plan period new <yyyy>-01` alone would make an empty year note, quarter and
   month.
-- **The current month, section written**: a mid-month check. Give the brief and ask what he wants to
+- **The current month, section written**: a mid-month check. Give the brief and ask what they want to
   look at.
 
 ## Step 1: the brief
@@ -117,36 +117,36 @@ In this order, each with its evidence:
    circle down two points or more, and the lowest personal one.
 3. **The power habit**, when its day 66 is near or past: keep tracking it, or start the next one? A new
    habit to track goes to the `metrics` skill, which needs its own yes.
-4. **The focusing question against the GPS**: what can he do this month such that everything else
+4. **The focusing question against the GPS**: what can they do this month such that everything else
    gets easier or unnecessary? Show the strategies due in the next two months, the open quarter
-   commitments and the carried rocks. He answers.
-5. **His rocks**: as he says them, check each against the tests, once. Name a quarter commitment, a
+   commitments and the carried rocks. They answer.
+5. **Their rocks**: as they say them, check each against the tests, once. Name a quarter commitment, a
    year goal or a rescue circle with no rock (it may be on purpose).
 6. **Projects due for review**: now, one at a time as in the `plan` skill's "Review of stale
    projects", or later?
 
-## Step 3: the writes, after his yes
+## Step 3: the writes, after their yes
 
 - `exo plan period new <yyyy-mm>` when the month's section is missing (it adds the quarter's heading
   too when that is missing). It never overwrites and never writes rocks.
 - Project review answers: `exo plan set "<project>" status=… serves=… reviewed=<today>`, each on its
-  own yes. Milestone dates he gives: `exo plan milestone due <project> "<text>" --due <date>`.
-- **The rocks he writes in the year note himself.** When he dictated them,
-  give them back as lines to paste, in his words, under the right heading:
+  own yes. Milestone dates they give: `exo plan milestone due <project> "<text>" --due <date>`.
+- **The rocks they write in the year note themselves.** When they dictated them,
+  give them back as lines to paste, in their words, under the right heading:
 
 ```markdown
 ### January
 Method: [[How to plan a month]]
-- [ ] Professional: <his rock> → [[#P1 Ship AI delivery methodology v1|P1]]
-- [ ] Personal: <his rock> [circle:: Personal life]
+- [ ] Professional: <their rock> → [[#P1 Ship AI delivery methodology v1|P1]]
+- [ ] Personal: <their rock> [circle:: Personal life]
 ```
 
-- The pulse scores he records where he keeps them (the table in `02-seven-circles-assessment.md`);
-  give him the column to paste when he asks.
+- The pulse scores they record where they keep them (the table in `02-seven-circles-assessment.md`);
+  give them the column to paste when they ask.
 
-After he pastes, run `exo plan check` and relay only what concerns the new section (a rock that serves
-nothing, a month outside its quarter). exo leaves note edits uncommitted; commit or push only when he
-asks.
+After they paste, run `exo plan check` and relay only what concerns the new section (a rock that serves
+nothing, a month outside its quarter). exo leaves note edits uncommitted; commit or push only when they
+ask.
 
 ## Commands at a glance
 
