@@ -1,36 +1,171 @@
-# exoglia
+<div align="center">
 
-`exo` is the single write and query path for the metrics event log kept in an Obsidian vault
-(`Metrics/`). Agents and scripts log, correct and query through `exo`; nothing else writes
-`Metrics/events/` or `Metrics/registry/`.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/logo/svg/exoglia-wordmark-on-dark-animated.svg">
+  <img src="design/logo/svg/exoglia-wordmark-on-light-animated.svg" alt="exoglia" width="444">
+</picture>
 
-This README is the normative reference for the on-disk format and the command-line contract.
-The behavioural requirements live in the vault's OpenSpec change `add-metrics-event-log`
-(`openspec/changes/add-metrics-event-log/` in the vault: `design.md` and `specs/*/spec.md`).
-When the two disagree, the OpenSpec specs win and this file gets fixed.
+**The mind decides. The exoglia keeps it there.**
 
-Every example marked `sh example` below is run by `packages/cli/test/readme.test.ts` against the
-sample vault in `fixtures/vault/`, so the commands and the output shown are what the tool does.
+A local-first operating layer for one life, kept in an Obsidian vault:<br>
+a metrics log, a plan from vision to this week, and the agents that keep both.
 
-## Contents
+![Bun](https://img.shields.io/badge/runtime-Bun_1.3-E8E1D1?style=flat-square&labelColor=0E0F12)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-E8E1D1?style=flat-square&labelColor=0E0F12)
+![Obsidian](https://img.shields.io/badge/Obsidian-macOS_·_iPhone-E8E1D1?style=flat-square&labelColor=0E0F12)
+![Storage](https://img.shields.io/badge/storage-plain_files_+_git-E8E1D1?style=flat-square&labelColor=0E0F12)
+![README](https://img.shields.io/badge/README-tested-FF9D33?style=flat-square&labelColor=0E0F12)
 
-- [Repository layout](#repository-layout)
-- [Install on a clone](#install-on-a-clone)
-- [Release](#release)
-- [Obsidian plugin](#obsidian-plugin)
-- [Vault layout](#vault-layout)
-- [Records](#records)
-- [Metric notes](#metric-notes)
-- [Name resolution](#name-resolution)
-- [Commands](#commands): `log`, `confirm`, `undo`, `fix`, `alias`, `entity`, `query`, `status`, `check`,
-  `hooks install`, `metrics`, `entities`, `import wetware`, `panel`, `panels fill`
-- [Plan](#plan): plan notes, tasks in weekly notes, how the tool edits notes, `plan`, `task`,
-  `week new`, plan views
-- [Locking and sync](#locking-and-sync)
-- [When something goes wrong](#when-something-goes-wrong)
-- [The vault's sync script](#the-vaults-sync-script)
-- [The Wetware export file](#the-wetware-export-file)
-- [Environment](#environment)
+[Quick start](#quick-start) · [The Map](#the-map) · [Commands](#commands) · [Plan](#plan) · [Brand](#brand) · [Reference](#reference)
+
+</div>
+
+<br>
+
+> **exoglia** *(n.)*: nonconscious supervisory software that runs outside a mind and keeps its parameters, habits
+> and dispositions where the mind set them. *Exo-* (outside) + *glia*, the brain's support cells: they never fire,
+> they look after the neurons that do.
+
+Exoglia keeps a person's goals and habits where that person set them. It records what happened (sets at the gym,
+minutes of boxing, pages read), keeps the plan in one cascade from the vision to today's tasks, and shows both, in
+the terminal and in Obsidian. It never sets the goals. People and agents do all of this through one program, `exo`,
+and everything it keeps is plain Markdown and JSON Lines in git.
+
+## What's inside
+
+| | Part | What it does |
+|---|---|---|
+| ▦ | **`exo`**, the CLI | The only write path for `Metrics/` and the plan notes. It logs, corrects, undoes and queries in SQL, plans the week and moves tasks. It ships as one 1.5 MB file. |
+| ▦ | **Exo-Map and panels**, the Obsidian plugin | Draws every ` ```exo ` block as a live chart or table, and opens the **Map**, four views of the plan, on macOS and the iPhone. |
+| ▦ | **Agent skills** | `metrics`, `plan`, `plan-week`, `plan-month`, `plan-quarter`, `plan-year`, `d`, `w`. An agent logs "boxing 90 min" or plans next week through `exo`, in Ukrainian or English. |
+| ■ | **The vault** | The one store. Every record is a line in a file, and every change is a commit. |
+
+<table>
+  <tr>
+    <td width="50%"><img src="design/screens/map-strategic.png" alt="Exo-Map, Strategic view: circles, year goals, projects and this week's tasks as one mind map"></td>
+    <td width="50%"><img src="design/screens/map-inbox.png" alt="Exo-Map, Inbox view: every project's inbox grouped by circle, with counts and oldest age"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Strategic</b>: from the vision through the circles and year goals to this week</sub></td>
+    <td align="center"><sub><b>Inbox</b>: every inbox in one place, ready to pull into the week</sub></td>
+  </tr>
+</table>
+
+<sub>The screenshots come from the sample plan vault, taken by `bun run e2e` in the real Obsidian app.</sub>
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  you([You]) -->|"boxing 90 min"| agent[Agent + skills]
+  you -->|terminal| exo
+  agent --> exo[exo CLI]
+  exo -->|append only| metrics[(Metrics/<br>events · registry)]
+  exo -->|edits lines| plan[(Plan notes<br>vision → week)]
+  metrics --> git[(git)]
+  plan --> git
+  metrics -.->|reads| plugin[Obsidian plugin]
+  plan -.->|reads| plugin
+  plugin --> panels[Panels]
+  plugin --> map[Exo-Map]
+```
+
+`@exoglia/core` is pure TypeScript with no file system, git or Node. The CLI and the plugin both use it, so
+`exo panel` and a panel in Obsidian, or `exo plan` and the Map, always show the same rows.
+
+## Principles
+
+1. **One write path.** Agents and scripts change `Metrics/` and the plan only through `exo`, and a pre-commit hook
+   checks every staged metrics file.
+2. **Append only.** Event lines are never edited or removed. A correction or a deletion is a new record, so the
+   history explains itself.
+3. **Plain files in git.** Markdown and JSON Lines in a vault you own. There is no server and no database to keep.
+   SQLite (sql.js) is built in memory when needed.
+4. **The mind writes the plan.** The tool scaffolds periods, carries open tasks and flags blind spots. Every level
+   above the week is written by a person.
+5. **Same answer everywhere.** The CLI, the plugin and the agents read through one core.
+6. **The documentation runs.** Every `sh example` block in this file is run by `packages/cli/test/readme.test.ts`
+   against the sample vaults, so the commands and output shown are what the tool actually does.
+
+## Quick start
+
+From a clone (needs [Bun](https://bun.sh) 1.3 and git 2.38 or later):
+
+```sh
+bun install
+bun run typecheck
+alias exo='bun packages/cli/src/main.ts'
+export EXO_NOW=2026-11-23T10:00:00.000Z EXO_NO_SYNC=1
+```
+
+Read this week's progress in the sample metrics vault:
+
+```sh
+exo --vault fixtures/vault status
+```
+
+```text
+Week 2026-W48 (Nov 23-29)
+sport.boxing       90 / 210 min   120 left
+sport.basketball    0 /  90 min    90 left
+```
+
+Then read the whole sample plan, from the values down to this week, with `exo --vault fixtures/vault-plan plan`.
+
+To try the plugin, run `bun run release:plugin` and open `dist/exo-test-vault/` in Obsidian ("Open folder as
+vault"). To use exoglia in a real vault, see [Install on a clone](#install-on-a-clone) and [Release](#release).
+
+| Task | Command |
+|---|---|
+| Typecheck (fast, run after every change) | `bun run typecheck` |
+| Tests for one area | `bun test packages/core/test/plan` |
+| Full suite (about 13 min, before a release) | `bun test` |
+| The plugin in the real Obsidian app | `bun run e2e` |
+| Bundle the CLI and the skills into a vault | `bun run release` |
+
+## Brand
+
+<img src="design/logo/svg/exoglia-app-icon-on-dark.svg" alt="exoglia app icon" width="64" align="right">
+
+The word is half-lit, like glia. Every cell is a 2 × 2 checker that runs in the background. The only solid cell is
+the dot of the i, in amber: the mind. In the animated wordmark the checker shimmers and the dot never moves.
+
+<img src="design/logo/overview.png" alt="The exoglia wordmark on dark and light, the app icon at four sizes, and the six brand colours">
+
+| Ground | Bone | Amber | Paper | Ink | Deep amber |
+|---|---|---|---|---|---|
+| `#0E0F12` | `#E8E1D1` | `#FF9D33` | `#F3F0E8` | `#14161A` | `#C96A00` |
+
+The kit is in [`design/logo/`](design/logo/). It has the wordmark in four colourways, animated versions, the
+icon with a 16 px cut, web icons, the Obsidian ribbon icon and the build script. Read the
+[usage guidelines](design/logo/GUIDELINES.md) before using the logo.
+
+<br>
+
+## Reference
+
+This README is the normative reference for the on-disk format and the command-line contract. The behavioural
+requirements live in the vault's OpenSpec changes, `add-metrics-event-log` and `add-life-map`
+(`openspec/changes/…/design.md` and `specs/*/spec.md`). When the two disagree, the OpenSpec specs win and this
+file gets fixed.
+
+`exo` is the single write and query path for the metrics event log kept in an Obsidian vault (`Metrics/`).
+Agents and scripts log, correct and query through `exo`. Nothing else writes `Metrics/events/` or
+`Metrics/registry/`.
+
+1. **Build and ship:** [Repository layout](#repository-layout) · [Install on a clone](#install-on-a-clone) ·
+   [Release](#release) · [Obsidian plugin](#obsidian-plugin) ([The Map](#the-map))
+2. **The data:** [Vault layout](#vault-layout) · [Records](#records) · [Metric notes](#metric-notes) ·
+   [Name resolution](#name-resolution)
+3. **[Commands](#commands):** `log`, `confirm`, `undo`, `fix`, `alias`, `entity`, `query`, `status`, `check`,
+   `hooks install`, `metrics`, `entities`, `import wetware`, `panel`, `panels fill`
+4. **[Plan](#plan):** plan notes, tasks in weekly notes, how the tool edits notes, `plan`, `task`, `week new`,
+   plan views, [trackers and delegated work](#trackers-and-delegated-work),
+   [the hourly refresh](#the-hourly-refresh), [the Sunday report](#the-sunday-report)
+5. **Operations:** [Locking and sync](#locking-and-sync) ·
+   [When something goes wrong](#when-something-goes-wrong) · [The vault's sync script](#the-vaults-sync-script) ·
+   [The Wetware export file](#the-wetware-export-file) · [Environment](#environment)
+
 
 ## Repository layout
 
@@ -673,7 +808,7 @@ defines that metric; a tracked note with uncommitted edits never is.
 
 ### `exo log [--dry-run] [--no-sync]`
 
-Reads one JSON batch on stdin: the user's message and the events extracted from it.
+Reads one JSON batch on stdin: The user's message and the events extracted from it.
 
 ```json
 {
@@ -690,7 +825,7 @@ Reads one JSON batch on stdin: the user's message and the events extracted from 
 
 | batch field | |
 |---|---|
-| `text` | required, non-empty: the user's message, verbatim |
+| `text` | required, non-empty: The user's message, verbatim |
 | `events` | required, non-empty array |
 | `dedupe` | optional: the capture gets `dedupe_key = <dedupe>`, event *i* (1-based, position in this batch) gets `<dedupe>:<i>` |
 | `tz` | optional IANA zone for the events; default `git config exo.tz`, then the system zone. A name that differs from the zone database's only by case is stored with its capitalisation (`europe/kyiv` becomes `Europe/Kyiv`); one zone name is never replaced by another |
@@ -840,7 +975,7 @@ Stored locally; push pending (no-sync).
 **Unresolved.** An entity name (or metric name) without an exact match stops the whole batch:
 nothing is logged or parked, and the answer lists every such name once, with its candidates. The
 agent decides what each name means and sends the same batch again with a hint on its events;
-the user is not asked:
+The user is not asked:
 
 ```sh example writes
 exo --vault /tmp/exo-demo log <<'EOF'
@@ -2204,7 +2339,7 @@ top of its body, and changes nothing else; `exo plan set <project | vision> key=
 properties and the note's `updated` date (`key=` removes one); `exo plan milestone add|done`
 appends to or checks a line of the `Roadmap` section. Lists are comma-separated
 (`aliases=Thesis work,Dissertation`). A change that would leave the record invalid (an unknown
-circle, an impossible date) writes nothing. Year goals are not set through the tool: the user writes
+circle, an impossible date) writes nothing. Year goals are not set through the tool: The user writes
 them in the year note.
 
 `exo plan period new <yyyy | yyyy-Qn | yyyy-mm>` scaffolds a year note, a quarter section or a
@@ -2858,3 +2993,10 @@ synthetic export `packages/cli/test/fixtures/wetware-export.json` shows the shap
 | `EXO_QUERY_MAX_BYTES` | output limit of `exo query` (default 10,000,000) |
 | `EXO_BIN` | for the pre-commit hook: the script to run instead of `Metrics/tools/exo.js` |
 | `EXO_VAULT` | default for `bun run release --vault` |
+
+<br>
+
+<div align="center">
+  <img src="design/logo/svg/exoglia-app-icon-on-dark.svg" alt="" width="48"><br>
+  <sub>The mind decides. The exoglia keeps it there.</sub>
+</div>
