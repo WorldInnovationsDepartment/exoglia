@@ -26,7 +26,7 @@ folder a note lies in does not change what it is.
 | `year` | the plan of one calendar year, `Plan/Years/<year>.md` | `year` (required) |
 | `project` | the record of one project | `status` (`focus`, `active`, `maintain`, `someday`, `done`, `dropped`; required), `serves` (the year goal) or `circle`, optional `owner`, `due`, `outcome`, `tracker` (links to the project's tracker parts), `inbox` (default `INBOX.md` beside the note), `reviewed`, `aliases`, `title` |
 | `trackers` | the tracker sources, `Plan/Trackers.md` (see [Trackers](#trackers-and-delegated-work)) | `sources`, `stalled_days` |
-| `none` | not plan content: its checkboxes are never tasks and the inventory skips it | |
+| `none` | not plan content: its checkboxes are never tasks | |
 
 - Plan notes are searched everywhere except `Templates/`, `Assets/`, `Archive/`, `data/`, `raw/`,
   `openspec/`, `Metrics/` and hidden folders. A note that cannot be read (an iCloud file not
@@ -289,8 +289,7 @@ Days that passed (1):
 `exo plan check` prints every problem and exits 1 when one is an error (an unusable or ambiguous
 record), 0 when only warnings remain. Warnings: labels that resolve to nothing, milestones and
 strategies without a date, past-due strategies, commitments and rocks that serve nothing, missing
-periods and method lines, the focus rules, and notes outside the plan that still hold unchecked
-task lines. `exo plan review` lists the projects due for review, never-reviewed first, then oldest:
+periods and method lines, and the focus rules. `exo plan review` lists the projects due for review, never-reviewed first, then oldest:
 `focus` and `active` 30 days after `reviewed`, `maintain` after 90, `someday` after 180.
 
 ```sh example
@@ -305,8 +304,7 @@ warning: Projects/Thesis/Thesis.md:21: milestone `Print the bound copies` of The
 warning: Projects/Atlas/Atlas.md: project Atlas is in focus but serves no year goal
 warning: Plan/Years/2026.md:15: strategy `S2 Thesis to the department` of P1 Finish the thesis is 3 day(s) past its date 2026-11-20
 warning: Plan/Years/2026.md:50: rock `Tidy the shed` of 2026-12 names no year goal and no circle
-warning: 3 note(s) and 11 unchecked task line(s) are outside the plan; exo plan inventory lists them
-ok: 8 goal(s), 7 project(s), 26 task(s); 0 error(s), 7 warning(s)
+ok: 8 goal(s), 7 project(s), 26 task(s); 0 error(s), 6 warning(s)
 | project | status | reviewed | days | every |
 | --- | --- | --- | --- | --- |
 | Budget | maintain | never |  | 90 |
@@ -427,52 +425,6 @@ EXO_NOW=2026-11-29T18:00:00.000Z exo --vault /tmp/exo-plan-demo week new # exit 
 Created Journal/Weeks/2026-W49.md: 14 task line(s) carried from Journal/Weeks/2026-W48.md and marked [>] there.
 Inboxes embedded under: Thesis, Garden, Atlas, Choir.
 Changed Journal/Weeks/2026-W49.md, Journal/Weeks/2026-W48.md; not committed (the next sync picks it up).
-```
-
-### Migration
-
-`exo plan inventory` lists every note outside the plan's task places that holds unchecked task
-lines, with their number; it leaves out weekly and daily notes, plan notes (`plan: none`
-included), the inboxes and the excluded folders. The plan is **clean** when it is empty, and
-`exo plan check` warns until then.
-
-```sh example
-exo --vault fixtures/vault-plan plan inventory
-```
-
-```text
-| note | unchecked |
-| --- | --- |
-| Projects/INBOX.md | 6 |
-| Projects/Garden/TASKS.md | 3 |
-| Projects/Thesis/ROADMAP.md | 2 |
-3 note(s), 11 unchecked line(s) outside the plan.
-```
-
-- `exo task import <note> --to inbox|week|roadmap [--project <p>] [--section <heading>]
-  [--match <text>]... [--line <n>]... [--dated] [--dry-run]` moves unchecked task lines with their
-  open subtasks out of a note: into a project's inbox (or `Plan/INBOX.md`), under a label of the
-  active week, or into a project's `Roadmap` as milestones (`--dated` takes only lines with `due`).
-  Both notes change or neither. From a past weekly note it copies instead, leaves the note as it
-  is, and stamps each copy with the Monday of that week. `--drop` marks the selected lines `[-]`
-  where they stand.
-- `exo plan ignore <note>` marks a note `plan: none` and changes nothing else.
-- `exo plan retire <note>` moves a note to `Archive/` under the same path and name and rewrites
-  every wikilink that names it by path; links by name keep working. It refuses while the note
-  holds unchecked task lines, when the target exists, or when the name would no longer find exactly
-  one note. `exo plan move <note> --to <folder>` moves a note the same way (the method sources).
-  Nothing is deleted.
-- Every import, copy, drop, ignore, retirement and move adds an entry to `Plan/Migration.md`: the
-  date, the source, the target, the number of lines, and the full text of every dropped line.
-
-```sh example writes
-EXO_NOW=2026-11-24T10:00:00.000Z exo --vault /tmp/exo-plan-demo task import Projects/Garden/TASKS.md --to inbox --project Garden
-exo --vault /tmp/exo-plan-demo plan retire Projects/Thesis/ROADMAP.md # exit 1
-```
-
-```text
-Moved 3 task line(s) from Projects/Garden/TASKS.md to Projects/Garden/INBOX.md.
-Changed Projects/Garden/TASKS.md, Projects/Garden/INBOX.md, Plan/Migration.md; not committed (the next sync picks it up).
 ```
 
 ### Plan views

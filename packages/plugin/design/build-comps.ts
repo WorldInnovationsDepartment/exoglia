@@ -479,7 +479,7 @@ function strategic(state: "full" | "empty" | "loading" | "error", horizon: Horiz
     phone = "";
   }
   if (state === "empty") {
-    main = `<div class="empty">${g("none")}<h2>No plan yet</h2><p>No note declares the vision, so the map has nothing to grow from. Ask the plan skill to migrate your lists: it proposes the vision, the circles, this year’s goals and the projects, and writes each one after your yes.</p><button class="btn" type="button">Open How to set goals</button></div>`;
+    main = `<div class="empty">${g("none")}<h2>No plan yet</h2><p>No note declares the vision, so the map has nothing to grow from. Ask the plan skill to set up your plan: it proposes the vision, the circles, this year’s goals and the projects, and writes each one after your yes.</p><button class="btn" type="button">Open How to set goals</button></div>`;
     side = panel(`<p class="inline-empty">Blind spots appear once the plan exists.</p>`);
     phone = "";
   }

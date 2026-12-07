@@ -544,7 +544,7 @@ describe("Strategic view (10.3)", () => {
     const hx = boot(v);
     const ctl = await openMap(hx);
     expect(txt(region(ctl))).toContain("No plan yet");
-    expect(txt(region(ctl))).toContain("Ask the plan skill to migrate your lists");
+    expect(txt(region(ctl))).toContain("Ask the plan skill to set up your plan");
     expect(hx.notices).toEqual([]);
   });
 

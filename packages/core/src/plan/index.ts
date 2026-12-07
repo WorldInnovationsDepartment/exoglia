@@ -11,7 +11,6 @@ export * from "./check.ts";
 export * from "./build.ts";
 export * from "./edit.ts";
 export * from "./edit-plan.ts";
-export * from "./migrate.ts";
 export * from "./delegation.ts";
 export * from "./report.ts";
 export * from "./views.ts";

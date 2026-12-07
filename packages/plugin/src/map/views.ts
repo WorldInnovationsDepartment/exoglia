@@ -275,7 +275,7 @@ export function strategic(c: ViewCtx): Drawn {
           doc,
           "none",
           "No plan yet",
-          "No note declares the vision, so the map has nothing to grow from. Ask the plan skill to migrate your lists: it proposes the vision, the circles, this year’s goals and the projects, and writes each one after your yes.",
+          "No note declares the vision, so the map has nothing to grow from. Ask the plan skill to set up your plan: it proposes the vision, the circles, this year’s goals and the projects, and writes each one after your yes.",
         ),
       ],
       side,

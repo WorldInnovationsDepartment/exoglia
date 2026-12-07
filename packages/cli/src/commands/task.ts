@@ -1,12 +1,10 @@
-// `exo task`: add a task, change its status, move it between the week and an inbox, apply the move
-// tags, and import task lines from notes outside the plan (docs/plan.md "Tasks").
+// `exo task`: add a task, change its status, move it between the week and an inbox, and apply the move
+// tags (docs/plan.md "Tasks").
 //
 //   exo task add "<text>" [--project <p> | --circle <c>] [--inbox] [--day | --on <date>] [--due <date>] [--owner <name>]
 //   exo task done|start|drop|reopen <handle | part of the text>
 //   exo task move <handle | part of the text> --inbox | --week | --project <p>
 //   exo task sweep [--dry-run]
-//   exo task import <note> --to inbox|week|roadmap [--project <p>] [--section <heading>]
-//                   [--match <text>]... [--line <n>]... [--dated] [--drop] [--dry-run]
 //
 // Every command edits notes on a note-editing clone only, through note-write.ts, and never commits.
 
@@ -17,26 +15,14 @@ import {
   planTaskStatus,
   type TaskEdit,
   weekLabels,
-  addToSection,
-  addToWeek,
-  appendReport,
   appendToInbox,
-  INBOX_LABEL,
   isDate,
   isOpen,
-  MIGRATION_REPORT,
-  noteTaskLines,
   PLAN_INBOX,
   removeTaskBlock,
-  removeTaskBlocks,
-  selectImport,
-  spliceLines,
   stampCreated,
   sweepTags,
-  taskLineAfter,
-  weekPeriod,
   type Plan,
-  type Project,
   type Task,
   type TaskAction,
 } from "@exoglia/core";
@@ -44,7 +30,6 @@ import type { Context } from "../context.ts";
 import { UsageError } from "../errors.ts";
 import { editNotes, type NoteTx } from "../note-write.ts";
 import { findCircle, findProject, findTask, loadPlan, parseArgs } from "../plan-cli.ts";
-import { WEEKS_DIR } from "../plan-files.ts";
 
 export const HELP = `Usage: exo task <subcommand> [--json]
 
@@ -59,11 +44,6 @@ export const HELP = `Usage: exo task <subcommand> [--json]
   exo task sweep [--dry-run]
       applies the tags #i/#inbox, #w/#week and #d/#day on the task lines of the active week and the
       inboxes, and removes them
-  exo task import <note> --to inbox|week|roadmap [--project <p>] [--section <heading>]
-                  [--match <text>]... [--line <n>]... [--dated] [--drop] [--dry-run]
-      moves unchecked task lines (with their subtasks) out of a note outside the plan; from a past
-      weekly note it copies them instead; --drop marks them dropped where they stand; every import
-      is recorded in Plan/Migration.md
 
 A handle is what exo plan tasks prints (@xxxxxxx). A part of the text that matches several tasks
 changes nothing and lists them. Notes are edited on a note-editing clone only and never committed.`;
@@ -76,12 +56,11 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
     ctx.print(HELP);
     return 0;
   }
-  if (sub === undefined) throw new UsageError("a subcommand is needed: exo task add, done, start, drop, reopen, move, sweep or import (exo task --help)");
+  if (sub === undefined) throw new UsageError("a subcommand is needed: exo task add, done, start, drop, reopen, move or sweep (exo task --help)");
   const rest = argv.slice(1);
   if (sub === "add") return add(ctx, rest);
   if (sub === "move") return move(ctx, rest);
   if (sub === "sweep") return sweep(ctx, rest);
-  if (sub === "import") return importLines(ctx, rest);
   const action = ACTIONS[sub];
   if (action !== undefined) return change(ctx, action, rest);
   throw new UsageError(`unknown subcommand "${sub}" for exo task; run exo task --help`);
@@ -263,109 +242,4 @@ export async function runSweep(ctx: Context, plan: Plan, today: string, dryRun: 
     { dryRun },
   );
   return { applied: result.applied, refused: result.refused, written };
-}
-
-// --- import --------------------------------------------------------------------------------------
-
-/** `--match a --match b` and `--line 3 --line 7`: repeated options, taken out before parseArgs. */
-function takeRepeated(argv: string[], names: string[]): { rest: string[]; values: Map<string, string[]> } {
-  const values = new Map<string, string[]>(names.map((n) => [n, []]));
-  const rest: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    const m = /^--([a-z-]+)(?:=(.*))?$/.exec(a);
-    if (m && names.includes(m[1]!)) {
-      const v = m[2] ?? argv[++i];
-      if (v === undefined || v === "") throw new UsageError(`--${m[1]} needs a value`);
-      values.get(m[1]!)!.push(v);
-      continue;
-    }
-    rest.push(a);
-  }
-  return { rest, values };
-}
-
-async function importLines(ctx: Context, argv: string[]): Promise<number> {
-  const { rest, values } = takeRepeated(argv, ["match", "line"]);
-  const a = parseArgs(rest, { flags: ["dated", "drop", "dry-run"], values: ["to", "project", "section"], command: "task import" });
-  if (a.positional.length !== 1) throw new UsageError("usage: exo task import <note> --to inbox|week|roadmap [--project <p>] [--section <heading>] [--match <text>]... [--line <n>]... [--dated] [--drop]");
-  const source = a.positional[0]!.replace(/^\.\//, "");
-  const to = a.values.get("to");
-  const drop = a.flags.has("drop");
-  if (drop === (to !== undefined)) throw new UsageError("give --to inbox|week|roadmap, or --drop");
-  if (to !== undefined && !["inbox", "week", "roadmap"].includes(to)) throw new UsageError("--to must be inbox, week or roadmap");
-  const lines = values.get("line")!.map((l) => {
-    const n = Number(l);
-    if (!Number.isInteger(n) || n < 1) throw new UsageError(`--line ${l}: expected a line number`);
-    return n;
-  });
-  const { plan, today } = await loadPlan(ctx);
-  const project = a.values.has("project") ? findProject(plan, a.values.get("project")!) : undefined;
-  if (to === "roadmap" && project === undefined) throw new UsageError("--to roadmap needs --project");
-  const pastWeek = source.startsWith(`${WEEKS_DIR}/`) && source !== plan.weeks.active;
-  if (pastWeek && drop) throw new UsageError("past weekly notes are history: their lines are never dropped there");
-  const isPlace = plan.inboxes.some((i) => i.path === source) || source === plan.weeks.active;
-  if (isPlace) throw new UsageError(`${source} is already a task place of the plan; use exo task move`);
-  const target = to === "inbox" ? (project?.inbox ?? PLAN_INBOX) : to === "week" ? needWeek(plan) : to === "roadmap" ? project!.path : null;
-
-  const { result, written } = await editNotes(
-    ctx,
-    (tx) => {
-      const text = tx.read(source);
-      if (text === null) throw new UsageError(`${source} does not exist`, { code: "no-note" });
-      const sel = selectImport(text, { section: a.values.get("section"), match: values.get("match"), lines, dated: a.flags.has("dated") });
-      if ("error" in sel) throw new UsageError(`${source}: ${sel.error}`);
-      if (sel.items.length === 0) throw new UsageError(`no unchecked task line of ${source} matches; nothing changed`, { code: "nothing-to-import" });
-      if (drop) {
-        let next = text;
-        // A dropped task takes its open subtasks with it, as a move does.
-        for (const it of [...sel.items, ...sel.subtasks]) next = spliceLines(next, it.line, 1, [taskLineAfter(it.expect, "drop", today)!]).text;
-        tx.write(source, next);
-        const texts = [...sel.texts, ...sel.subtasks.map((x) => x.text)];
-        addReport(tx, { date: today, action: "drop", source, lines: texts.length, dropped: texts });
-        return { count: texts.length, texts };
-      }
-      // A copy from a past week is stamped with the Monday of that week; a move keeps `created` or gains today.
-      const stampDate = pastWeek ? (weekPeriod(source)?.monday ?? today) : today;
-      const blocks = sel.blocks.map((b) => [stampCreated(b[0]!, stampDate), ...b.slice(1)]);
-      if (!pastWeek) {
-        const r = removeTaskBlocks(text, sel.items, source);
-        if (!r.ok) throw new UsageError(r.problem.message, { code: r.problem.code });
-        tx.write(source, r.edit.text);
-      }
-      const flat = blocks.flat();
-      if (to === "inbox") writeInbox(tx, target!, project?.title ?? null, flat, today);
-      else if (to === "week") {
-        const t = tx.read(target!)!;
-        const { labels, create } = weekLabels(project, null);
-        const r = addToWeek(t, { heading: plan.root?.tasksHeading ?? "Active Projects", labels, create, block: flat }, target!);
-        if (!r.ok) throw new UsageError(r.problem.message);
-        tx.write(target!, r.edit.text);
-      } else {
-        const t = tx.read(target!)!;
-        // Milestones keep their lines as written (no created stamp), subtasks nested under them.
-        const r = addToSection(t, "Roadmap", sel.blocks.flat(), target!);
-        if (!r.ok) throw new UsageError(r.problem.message);
-        tx.write(target!, r.edit.text);
-      }
-      addReport(tx, { date: today, action: pastWeek ? "copy" : "import", source, target: target!, lines: sel.items.length });
-      return { count: sel.items.length, texts: sel.texts };
-    },
-    { dryRun: a.flags.has("dry-run") },
-  );
-  const verb = drop ? "Dropped" : pastWeek ? "Copied" : "Moved";
-  done(
-    ctx,
-    { source, target, action: drop ? "drop" : pastWeek ? "copy" : "import", count: result.count, tasks: result.texts, dryRun: a.flags.has("dry-run") },
-    `${a.flags.has("dry-run") ? "Would have " + verb.toLowerCase() : verb} ${result.count} task line(s) ${drop ? `in ${source}` : `from ${source} to ${target}`}.`,
-    written,
-  );
-  return 0;
-}
-
-function addReport(tx: NoteTx, entry: Parameters<typeof appendReport>[1][number]): void {
-  const text = tx.read(MIGRATION_REPORT);
-  const next = appendReport(text, [entry]);
-  if (text === null) tx.create(MIGRATION_REPORT, next);
-  else tx.write(MIGRATION_REPORT, next);
 }

@@ -14,7 +14,6 @@
 //   exo plan set <record> key=value...
 //   exo plan milestone add|done|due …
 //   exo plan period new <year | year-Qn | year-mm>
-//   exo plan inventory | ignore | retire | move  the migration (commands/plan-migrate.ts)
 //   exo plan refresh                           the hourly refresh (commands/refresh.ts)
 //
 // Reading subcommands take no lock and write nothing. Writing subcommands change notes only on a
@@ -61,7 +60,6 @@ import { editNotes } from "../note-write.ts";
 import { ageText, findCircle, findProject, findRecord, loadPlan, parseArgs, planWith, warnProblems } from "../plan-cli.ts";
 import { YEARS_DIR } from "../plan-files.ts";
 import * as delegated from "./delegated.ts";
-import * as migrate from "./plan-migrate.ts";
 import * as refresh from "./refresh.ts";
 
 export const HELP = `Usage: exo plan [subcommand] [--json]
@@ -78,7 +76,6 @@ Reading (no lock, no writes):
   exo plan tasks [--project <p>] [--circle <c>] [--status <s>] [--older-than <days>]
                  [--place week|inbox|unsorted] [--today | --day <date>] [--all]
   exo plan delegated [--by person|project|state] [--attention]
-  exo plan inventory                            notes outside the plan that hold unchecked task lines
 
 Writing (a note-editing clone only; notes are changed, never committed):
   exo plan new project "<title>" [key=value...] [--path <note>]
@@ -88,9 +85,6 @@ Writing (a note-editing clone only; notes are changed, never committed):
   exo plan milestone done <project> "<text>"
   exo plan milestone due <project> "<text>" --due <YYYY-MM-DD>   move an open milestone to another date
   exo plan period new <yyyy | yyyy-Qn | yyyy-mm> scaffold a year note, a quarter or a month
-  exo plan ignore <note>                        mark a note plan: none
-  exo plan retire <note>                        move a note to Archive/ and rewrite links by path
-  exo plan move <note> --to <folder>            move a note and rewrite links by path
   exo plan refresh [--dry-run] [--max-writes N] the hourly refresh (exo plan refresh --help)
 
 List values are comma-separated: aliases=Studies thesis,Diss  circles=Job,Finances`;
@@ -133,14 +127,6 @@ export async function run(ctx: Context, argv: string[]): Promise<number> {
       return milestone(ctx, rest);
     case "period":
       return period(ctx, rest);
-    case "inventory":
-      return migrate.inventory(ctx, rest);
-    case "ignore":
-      return migrate.ignore(ctx, rest);
-    case "retire":
-      return migrate.retire(ctx, rest);
-    case "move":
-      return migrate.move(ctx, rest);
     case "refresh":
       return refresh.run(ctx, rest);
     default:
@@ -425,16 +411,7 @@ export function problemLine(p: Problem): string {
 async function check(ctx: Context, argv: string[]): Promise<number> {
   noArgs(parseArgs(argv, { command: "plan check" }), "check");
   const { plan } = await loadPlan(ctx);
-  const outside = migrate.inventoryOf(ctx, plan);
   const problems = [...plan.problems];
-  if (outside.length > 0) {
-    const lines = outside.reduce((n, x) => n + x.open, 0);
-    problems.push({
-      severity: "warning",
-      code: "outside-plan",
-      message: `${outside.length} note(s) and ${lines} unchecked task line(s) are outside the plan; exo plan inventory lists them`,
-    });
-  }
   const errors = problems.filter((p) => p.severity === "error");
   const warnings = problems.filter((p) => p.severity === "warning");
   const code = checkStatus(problems);

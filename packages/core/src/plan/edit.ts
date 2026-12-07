@@ -173,7 +173,7 @@ export function removeTaskBlock(text: string, line: number, expect: string, file
 }
 
 /**
- * Removes the blocks of several tasks (for `exo task import` and `exo task move`): each item names a
+ * Removes the blocks of several tasks (for `exo task move`): each item names a
  * line and the text it was read as. Nested items inside another item's block are taken with it.
  * Returns the blocks in note order, each dedented to its first line. All or nothing.
  */

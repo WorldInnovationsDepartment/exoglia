@@ -100,13 +100,12 @@ describe("reading commands (3.2, 3.9)", () => {
     expect(r.stdout).toContain("unknown status `actve`");
   });
 
-  test("warnings only: the check exits 0, and names what is outside the plan", async () => {
+  test("warnings only: the check exits 0", async () => {
     const v = makePlanVault();
     const r = await v.exo(["plan", "check"]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain("milestone `Print the bound copies` of Thesis has no due date");
     expect(r.stdout).toContain("strategy `S2 Thesis to the department` of P1 Finish the thesis is 3 day(s) past its date 2026-11-20");
-    expect(r.stdout).toContain("3 note(s) and 11 unchecked task line(s) are outside the plan");
     expect(r.stdout).toMatch(/^ok: /m);
   });
 
@@ -452,114 +451,6 @@ describe("the sweep (3.11)", () => {
     const r = await v.exo(["task", "sweep"], { env: { EXO_NOW: NOW_W48 } });
     expect(r.stdout).toContain("Nothing to sweep.");
     expect(v.git(["status", "--porcelain"])).toBe("");
-  });
-});
-
-describe("migration (plan-migration)", () => {
-  test("inventory: task files outside the plan, without past weeks, daily notes and plan: none", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["--json", "plan", "inventory"]);
-    expect((r.json as { items: J[] }).items).toEqual([
-      { path: "Projects/INBOX.md", open: 6 },
-      { path: "Projects/Garden/TASKS.md", open: 3 },
-      { path: "Projects/Thesis/ROADMAP.md", open: 2 },
-    ]);
-  });
-
-  test("task file of a project imported into its inbox; the report gains the entry", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["task", "import", "Projects/Garden/TASKS.md", "--to", "inbox", "--project", "Garden"], { env: { EXO_NOW: NOW_W48 } });
-    expect(r.code).toBe(0);
-    expect(changedLines(v, "Projects/Garden/INBOX.md")).toEqual([
-      "+- [ ] order compost [created:: 2026-11-24]",
-      "+- [ ] fix the hose reel [created:: 2026-11-24]",
-      "+- [ ] prune the raspberries [created:: 2026-11-24]",
-    ]);
-    expect(v.read("Projects/Garden/TASKS.md")).toContain("- [x] rake the leaves\n");
-    expect(v.read("Plan/Migration.md")).toContain("## 2026-11-24 · import\n- source: Projects/Garden/TASKS.md\n- target: Projects/Garden/INBOX.md\n- lines: 3\n");
-  });
-
-  test("one section of the old inbox: those lines leave it, subtasks with them, every other line unchanged", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["task", "import", "Projects/INBOX.md", "--section", "Thesis", "--to", "inbox", "--project", "Thesis"], { env: { EXO_NOW: NOW_W48 } });
-    expect(r.code).toBe(0);
-    expect(changedLines(v, "Projects/INBOX.md")).toEqual(["-- [ ] prepare the slides for the seminar", "-\t- [ ] outline", "-\t- [ ] figures", "-\t- [ ] rehearsal", "-\t- [x] book the room"]);
-    expect(v.read("Projects/Thesis/INBOX.md")).toContain("- [ ] prepare the slides for the seminar [created:: 2026-11-24]\n\t- [ ] outline\n\t- [ ] figures\n\t- [ ] rehearsal\n");
-  });
-
-  test("dated lines of a roadmap file become milestones", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["task", "import", "Projects/Thesis/ROADMAP.md", "--to", "roadmap", "--project", "Thesis", "--dated"]);
-    expect(r.code).toBe(0);
-    expect(v.read("Projects/Thesis/Thesis.md")).toContain("- [ ] Print the bound copies\n- [ ] Submit to the journal [due:: 2026-12-15]\n");
-    expect(v.read("Projects/Thesis/ROADMAP.md")).toContain("- [ ] Ask about the printing office");
-  });
-
-  test("line still alive in an old week: copied with the date its age runs from; the old week unchanged", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["task", "import", "Journal/Weeks/2026-W41.md", "--match", "order bulbs", "--to", "inbox", "--project", "Garden"]);
-    expect(r.code).toBe(0);
-    expect(changedLines(v, "Journal/Weeks/2026-W41.md")).toEqual([]);
-    expect(changedLines(v, "Projects/Garden/INBOX.md")).toEqual(["+- [ ] order bulbs [created:: 2026-10-05]"]);
-  });
-
-  test("dropped lines are marked dropped and listed in the report", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["task", "import", "Projects/INBOX.md", "--section", "Garden", "--drop"], { env: { EXO_NOW: NOW_W48 } });
-    expect(r.code).toBe(0);
-    expect(v.read("Projects/INBOX.md")).toContain("- [-] ask the neighbour about the fence [cancelled:: 2026-11-24]");
-    expect(v.read("Plan/Migration.md")).toContain("- dropped:\n  - ask the neighbour about the fence\n  - find a winter cover\n");
-  });
-
-  test("a dropped task takes its open subtasks with it", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["task", "import", "Projects/INBOX.md", "--match", "prepare the slides", "--drop"], { env: { EXO_NOW: NOW_W48 } });
-    expect(r.code).toBe(0);
-    expect(v.read("Projects/INBOX.md")).toContain(
-      "- [-] prepare the slides for the seminar [cancelled:: 2026-11-24]\n\t- [-] outline [cancelled:: 2026-11-24]\n\t- [-] figures [cancelled:: 2026-11-24]\n\t- [-] rehearsal [cancelled:: 2026-11-24]\n",
-    );
-  });
-
-  test("--line names one open subtask: only that line is dropped", async () => {
-    const v = makePlanVault();
-    const lineNo = v.read("Projects/INBOX.md").split("\n").indexOf("\t- [ ] figures") + 1;
-    const r = await v.exo(["task", "import", "Projects/INBOX.md", "--line", String(lineNo), "--drop"], { env: { EXO_NOW: NOW_W48 } });
-    expect(r.code).toBe(0);
-    expect(v.read("Projects/INBOX.md")).toContain("- [ ] prepare the slides for the seminar\n\t- [ ] outline\n\t- [-] figures [cancelled:: 2026-11-24]\n\t- [ ] rehearsal\n");
-  });
-
-  test("ignore: plan: none added, the body unchanged", async () => {
-    const v = makePlanVault();
-    const r = await v.exo(["plan", "ignore", "Projects/Thesis/ROADMAP.md"]);
-    expect(r.code).toBe(0);
-    expect(changedLines(v, "Projects/Thesis/ROADMAP.md")).toEqual(["+plan: none"]);
-  });
-
-  test("retire: refused while unchecked lines remain; then moved to Archive/, links by path rewritten", async () => {
-    const v = makePlanVault();
-    const no = await v.exo(["plan", "retire", "Projects/Garden/TASKS.md"]);
-    expect(no.code).toBe(1);
-    expect(no.stderr).toContain("3 unchecked task line(s)");
-    v.write("Projects/Garden/Garden.md", `${v.read("Projects/Garden/Garden.md")}\nSee [[Construct/Circles of life|the circles]] and [[Circles of life]].\n`);
-    v.git(["commit", "-qam", "links"]);
-    const r = await v.exo(["plan", "retire", "Construct/Circles of life.md"]);
-    expect(r.code).toBe(0);
-    expect(v.read("Archive/Construct/Circles of life.md")).toContain("1. Job");
-    expect(v.read("Projects/Garden/Garden.md")).toContain("See [[Archive/Construct/Circles of life|the circles]] and [[Circles of life]].");
-  });
-
-  test("move: a note whose name other notes already share still moves, links by path rewritten", async () => {
-    const v = makePlanVault();
-    v.write("Notes/Draft/ROADMAP.md", "# old roadmap\n");
-    v.write("Other/ROADMAP.md", "# another roadmap\n");
-    v.write("Notes/Index.md", "See [[Notes/Draft/ROADMAP|the old one]].\n");
-    v.git(["add", "-A"]);
-    v.git(["commit", "-qm", "two roadmaps"]);
-    const r = await v.exo(["plan", "move", "Notes/Draft/ROADMAP.md", "--to", "Archive/Draft"]);
-    expect(r.code).toBe(0);
-    expect(v.read("Archive/Draft/ROADMAP.md")).toBe("# old roadmap\n");
-    expect(v.read("Other/ROADMAP.md")).toBe("# another roadmap\n");
-    expect(v.read("Notes/Index.md")).toBe("See [[Archive/Draft/ROADMAP|the old one]].\n");
   });
 });
 

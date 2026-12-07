@@ -1,6 +1,6 @@
 ---
 name: plan
-description: "Work the user's life plan through the `exo` CLI: the vision, the year note (GPS, personal goals, quarters, months), projects with roadmaps and inboxes, the weekly note's tasks, tickets from Linear and Jira, the family's to-dos from Notion and delegated work. Use to add, finish or move a task ('add a task', 'done', 'move it to the inbox'), plan the week, review stale projects, migrate old lists into the plan, create a ticket for someone ('create a ticket for Igor'), add a family to-do for a family member or for the user ('add a task for my wife', 'put it in family'), report on delegated work and family to-dos ('what about delegated', 'what does Marko have', 'what is in family'), and write the Sunday accountability report. Ukrainian or English."
+description: "Work the user's life plan through the `exo` CLI: the vision, the year note (GPS, personal goals, quarters, months), projects with roadmaps and inboxes, the weekly note's tasks, tickets from Linear and Jira, the family's to-dos from Notion and delegated work. Use to add, finish or move a task ('add a task', 'done', 'move it to the inbox'), plan the week, review stale projects, create a ticket for someone ('create a ticket for Igor'), add a family to-do for a family member or for the user ('add a task for my wife', 'put it in family'), report on delegated work and family to-dos ('what about delegated', 'what does Marko have', 'what is in family'), and write the Sunday accountability report. Ukrainian or English."
 triggers: ["add a task", "done", "move", "inbox", "plan the week", "weekly plan", "project review", "migration", "create a ticket",
   "assigned", "delegated", "what does Marko have", "family tasks", "what is in family", "family to-do", "add a task", "plan the week", "weekly planning", "review projects", "create a ticket", "delegated", "sunday report"]
 metadata:
@@ -45,7 +45,7 @@ or the vault yourself).
    `Templates/` or `.obsidian/`. The tool keeps every other byte of a note and refuses when Obsidian
    changed it meanwhile; a hand edit does neither.
 2. **Evidence before questions.** Before you ask, read what the tool already returns (`exo plan`,
-   `exo plan show`, `exo plan tasks`, `exo plan delegated`, `exo plan inventory`, `exo plan check
+   `exo plan show`, `exo plan tasks`, `exo plan delegated`, `exo plan check
    --json`). Put each question as a proposal to confirm or correct, with the reason. Never ask for a
    fact the tool can return.
 3. **One question per message** in an interview, with why it matters when that is not obvious.
@@ -201,41 +201,6 @@ reviewed=<today>`, or only `reviewed=<today>` when nothing changes.
 When a month or quarter starts without a section (the blind spots say so), offer
 `exo plan period new 2027-01` (or `2027-Q1`, `2027`), run it on his yes, and leave the rocks to him.
 
-## Migration, project by project
-
-On request, in this order: the vision, the year note, then one project at a time, then what the
-inventory still lists. Resume from what is done: read `Plan/Migration.md`, `exo plan`, and
-`exo plan inventory` first, and never ask again about an item that has a disposition.
-
-1. **Vision.** Gather the someday and five-year goals from `Projects/Exoglia/Method/Sources/03-goal-
-   setting-to-the-now.md` and the circles from `Construct/Circles of life.md`. The values are those of
-   the goal-setting documents: the vision's values, in their order (decided
-   2026-11-30). Show the draft note; on his yes he pastes it, or you create it with `exo plan adopt`
-   on a note he made.
-2. **Year.** Gather the GPS from `04-gps.md` and the annual goals and August rocks from `05-411.md`.
-   When two sources disagree (a strategy dated 30 Sep in one and 31 Oct in the other), show both and
-   ask which holds; never merge or choose. Confirm every date and status. Scaffold with
-   `exo plan period new 2026` and the quarters and months; he fills in the lines you drafted.
-3. **One round per project.** Show every open item found for it in every source together: its
-   ROADMAP and TASKS files, its section of `Projects/INBOX.md`, `Construct/PROJECTS.md`,
-   `Construct/Circles of life.md`, and its unchecked lines in past weekly notes
-   (`exo --json plan tasks --all` and the notes themselves). Propose: in flight, someday or dropped;
-   which items are milestones, inbox tasks, drops. Wait for his answer. A commitment that is on no
-   list (a partner plan in a project folder) is proposed as a project in its circle.
-   Then, on his yes: `exo plan new project "<title>" serves=P1 status=active` or
-   `exo plan adopt <note> --as project …`; `exo plan milestone add …`; `exo task import <file>
-   --to inbox --project <p>` (with `--section`, `--match`, `--line`); `exo task import <file> --to
-   roadmap --project <p> --dated`; `exo task import Journal/Weeks/<old>.md --match "<text>" --to inbox
-   --project <p>` for a line still alive in an old week (copied, the old week unchanged);
-   `exo task import <file> --section <s> --drop` for what he drops (the report keeps the texts).
-4. **Every item gets one disposition:** a goal, a strategy, a project, a milestone, a task, a habit
-   offered to the metrics skill (which needs its own yes before any metric exists), reference text
-   kept in a record or in a note marked `exo plan ignore`, or a drop named in the report. A list of
-   people stays whole as reference text where he says.
-5. **Retire only after his yes for that note**, once every item has a disposition:
-   `exo plan retire <note>` (to `Archive/`, never deleted). No answer → the note stays and stays on
-   the list.
-
 ## Sunday accountability report (the scheduled job)
 
 You are his accountability partner, not a coach. Run `exo --json week report --facts`. If `report`
@@ -262,5 +227,4 @@ of the week is not done." Do nothing else in that run.
 | Periods | `exo plan period new <yyyy / yyyy-Qn / yyyy-mm>` |
 | Delegated | `exo plan delegated [--by person/project/state] [--attention]`, `exo tracker status` |
 | Tickets and family to-dos | `exo tracker create/update … [--dry-run]` (`--source family` for a family to-do) |
-| Migration | `exo plan inventory`, `exo task import`, `exo plan ignore`, `exo plan retire`, `exo plan move` |
 | Week | `exo week new [--dry-run]`, `exo week report --facts/--write` |

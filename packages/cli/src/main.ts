@@ -77,9 +77,9 @@ Commands:
   panels fill [--dry-run]                         add default panels to metric notes that have none
 
 Plan (exo <group> --help for details):
-  plan [goals|projects|quarter|month|show|check|review|tasks|inventory]
+  plan [goals|projects|quarter|month|show|check|review|tasks]
                                                   read the plan: vision, year, quarter, month, projects, tasks
-  plan new|adopt|set|milestone|period|ignore|retire|move ...
+  plan new|adopt|set|milestone|period ...
                                                   change plan notes (note-editing clone only)
   task add|done|start|drop|reopen|move|sweep|import ...
                                                   add, change and move tasks (note-editing clone only)

@@ -39,8 +39,8 @@ describe("listMetricsFiles", () => {
     expect(r.notes.map((f) => f.path)).toEqual(["Metrics/AGENTS.md", "Metrics/sport.boxing.md"]);
     expect(r.events.map((f) => [f.path, f.month, f.writer])).toEqual([
       ["Metrics/events/2026-11/bad-utf8.jsonl", "2026-11", "bad-utf8"],
-      ["Metrics/events/2026-11/relay.jsonl", "2026-11", "relay"],
       ["Metrics/events/2026-11/mac.jsonl", "2026-11", "mac"],
+      ["Metrics/events/2026-11/relay.jsonl", "2026-11", "relay"],
       ["Metrics/events/2026-12/import-wetware.jsonl", "2026-12", "import-wetware"],
     ]);
     const relay = r.events.find((f) => f.writer === "relay")!;
