@@ -1,8 +1,7 @@
 ---
 name: metrics
-description: "Log and query the user's tracked metrics through the `exo` CLI: gym sets (16x56), sport minutes (boxing, basketball), reading, meals and calories, body weight, any other tracked activity; fix or undo an entry; answer questions about logged data and weekly goals. Use for Ukrainian or English messages like 'log', 'boxing 90 min', 'dumbbell press 16x56', 'weight 82.4', 'read 30 min', 'lunch 350 kcal', 'undo the last one', 'fix', 'how much boxing this week', 'log my workout', 'I boxed yesterday', 'undo that', 'how much did I read this week'."
-triggers: ["log", "workout log", "sets", "dumbbell press", "boxing 90 min", "weight 82.4", "read min", "kcal",
-  "undo the last one", "fix the entry", "how much boxing this week", "log my workout", "log metric", "weighed kg", "undo last log", "how much boxing this week"]
+description: "Log and query the user's tracked metrics through the `exo` CLI: gym sets (16x56), sport minutes (boxing, basketball), reading, meals and calories, body weight, any other tracked activity; fix or undo an entry; answer questions about logged data and weekly goals. Use for messages like 'log', 'boxing 90 min', 'dumbbell press 16x56', 'weight 82.4', 'read 30 min', 'lunch 350 kcal', 'undo the last one', 'fix', 'how much boxing this week', 'log my workout', 'I boxed yesterday', 'undo that', 'how much did I read this week'."
+triggers: ["log", "workout log", "sets", "dumbbell press", "boxing 90 min", "weight 82.4", "read min", "kcal", "undo the last one", "fix the entry", "how much boxing this week", "log my workout", "log metric", "weighed kg", "undo last log"]
 metadata:
   hermes:
     tags:
@@ -19,7 +18,7 @@ metadata:
 The user dictates what they did (sets, minutes, meals, weight) and asks about it later. You turn
 words into entries with the `exo` tool and answer from the tool. `exo` validates, resolves names,
 writes the log and syncs it; you only translate speech into its input and relay its output.
-The user writes mostly Ukrainian, sometimes English, often mixed. Reply in the language of the message.
+The user may write in any language, or mix languages. Reply in the language of the message; the examples below are in English.
 
 Run from the vault root, which is `~/knowledge_base`:
 
@@ -55,7 +54,7 @@ Do not repair the vault or git yourself.
 1. Does it report something done or measured (sets, minutes, meal, weight, an activity)? Build one batch and `exo log`.
 2. Does it correct an earlier entry ("not 82.4 but 81.9", "that was 8 reps")? Find the event id
    with `exo query`, then `exo fix`. On Telegram pass `--text` and `--dedupe` (below).
-3. Does it cancel ("undo", "undo", "delete that")? `exo undo`; on Telegram always `--text "<the message>" --dedupe tg:<chat_id>:<message_id>` (the id of the message that asked), in the terminal `--text` only.
+3. Does it cancel ("undo", "cancel that", "delete that")? `exo undo`; on Telegram always `--text "<the message>" --dedupe tg:<chat_id>:<message_id>` (the id of the message that asked), in the terminal `--text` only.
 4. Is it a question about data or goals? `exo status` or `exo query`.
 5. Mixed (a log plus a question)? Log first, then answer, so the answer includes the new entry.
 6. Anything else: this skill does not apply.
@@ -124,13 +123,13 @@ Unknown fields are rejected: send only the fields named here (event hints are `s
 - `metric` or `name`, exactly one per event. `metric` for the structural ones: `gym.set`, `food.meal`, `habit.read`,
   `body.weight`. For anything the user names in their own words (boxing, basketball, sparring) send `name` exactly as said; the tool resolves aliases deterministically.
   `exo metrics` lists what exists. A name must contain a letter or a digit.
-- `value` and `unit`: send what the user said ("1.5" with unit `h`, "90" with `min`, "180 lb") and let the tool convert. Never convert yourself. Number words become digits ("an hour and a half" is `1.5` with `h`). Units: minutes `min|h|s|min|h`, mass `kg|g|lb|kg|g`, energy `kcal|kj|kcal`. A `gym.set` event has no `value`.
+- `value` and `unit`: send what the user said ("1.5" with unit `h`, "90" with `min`, "180 lb") and let the tool convert. Never convert yourself. Number words become digits ("an hour and a half" is `1.5` with `h`). Units: minutes `min|h|s`, mass `kg|g|lb`, energy `kcal|kj`. A `gym.set` event has no `value`.
 - `attrs` per metric:
   - `gym.set`: `exercise` (the user's noun phrase, see "Names"), `reps`, `kg` (omit for bodyweight; for a dumbbell exercise the total of both dumbbells). Optional only when said: `rpe`, `set_type`, `height_cm`, `distance_km`. Do not send `set_index`; the tool numbers sets.
   - `habit.read`: `book` when a book is named (a name, resolved like an exercise).
   - `food.meal`: no vocabulary. One event per food, `value` is the kcal, `description` is the free text of the food ("soup"), plus when said `meal` (lunch, snack), `quantity_g`, `protein_g`, `fat_g`, `carbs_g`. Nothing is ever asked or created for food: a food seen for the first time is just logged.
   - sport metrics: `attrs` may be `{}`; add `distance_km` if the user gives a distance.
-- Strength shorthand is REPS x KILOGRAMS (the x may be typed `x` or `×`). "16x56" is 16 reps at 56 kg.
+- Strength shorthand is REPS x KILOGRAMS (`×` works too). "16x56" is 16 reps at 56 kg.
   "dumbbell press 16x56, 8x68" is two events, in the order spoken. "3 10 at 60" or "3 sets of 10 at 60" is three identical events.
   "pull-ups 10, 8, 6" is three bodyweight events with no `kg`.
 - Exercises are entities of `gym.set`, never new metrics; `exo entities --metric gym.set` is the live list with descriptions and facets. Names are resolved as in "Names": send the user's noun phrase, then act on `unresolved`. Letter case never matters.
@@ -147,7 +146,7 @@ Unknown fields are rejected: send only the fields named here (event hints are `s
 
 Today in all examples is Monday 2026-11-23 (ISO week 2026-W48). Ids in output are shown as `<id>`; the last line is `Synced.` when the push worked.
 
-### 1. A Ukrainian name that does not resolve yet (Telegram, Ukrainian)
+### 1. A name that does not resolve yet (Telegram)
 
 User (chat 42, message 1001): "pressed dumbbells for chest 16x56, 8x68; pull-up 10, 8". Send the noun phrase as said, without any hint:
 
@@ -166,8 +165,8 @@ EOF
 ```text
 Nothing logged: 1 name does not resolve. Decide what each means from the candidates and send the same batch again with a hint on its events; do not ask the user.
 1. exercise "pressed dumbbells for chest" (gym.set, events 1, 2): no exact or close match. Candidates:
-   - "dumbbell bench press": Bench press lying on a flat bench with two dumbbells (equipment=dumbbell, muscle=chest, movement=push); also "dumbbell press"
    - "chest press machine": Seated chest press on a machine with a weight stack (equipment=machine, muscle=chest, movement=push)
+   - "dumbbell bench press": Bench press lying on a flat bench with two dumbbells (equipment=dumbbell, muscle=chest, movement=push); also "dumbbell press"
    - "lat pulldown": Seated pull of a bar down to the chest on a cable machine (equipment=cable, muscle=back, movement=pull)
    - "pull-up": Hanging pull of the body up to a bar (equipment=bodyweight, muscle=back, movement=pull)
    - "seated cable row": Seated pull of a cable handle to the waist (equipment=cable, muscle=back, movement=pull)
@@ -200,7 +199,7 @@ Synced.
 
 Reply with that as printed, the `Learned:` line included. From now on these words resolve silently and the same batch is `logged` at once.
 
-### 2. A new exercise (Telegram, Ukrainian)
+### 2. A new exercise (Telegram)
 
 User (chat 42, message 1002): "barbell squats 10x60". The first send answers `unresolved` as in example 1, and no candidate is a barbell squat, so it is new. Resend with `create` and an English canonical name, a description and facets:
 
@@ -225,7 +224,7 @@ Synced.
 
 Reply with that as printed. "barbell squats" now means `barbell squat`.
 
-### 3. Weight said per dumbbell (Telegram, Ukrainian)
+### 3. Weight said per dumbbell (Telegram)
 
 User (chat 42, message 1003): "dumbbell press with 28s, 16 reps". `dumbbell bench press` has equipment `dumbbell`, so `kg` is the total of both dumbbells: 28 per hand is sent as `56`. The words "dumbbell press" are already an alias, so the name resolves at once:
 
@@ -246,7 +245,7 @@ Synced.
 
 The reply shows the stored total, 16×56 kg. "dumbbell press 16x56" is stored the same way, since 56 is already the total.
 
-### 4. Single events and when they happened (English and Ukrainian)
+### 4. Single events and when they happened
 
 "boxed for an hour and a half" (terminal): send `1.5` with `h`; the tool stores 90 min. No time was given, so no `at`. The summary shows `sport.boxing · 2026-11-23`, `90 min`.
 
@@ -275,7 +274,7 @@ exo log <<'EOF'
 EOF
 ```
 
-### 5. Reading and a meal in one message (Telegram, Ukrainian)
+### 5. Reading and a meal in one message (Telegram)
 
 User (chat 42, message 1009): "read Thinking in Systems 30 minutes, for lunch soup 350 kcal and bread 80 kcal, protein 4 g".
 Food has no vocabulary: one event per food, the kcal in `value`, the food in `description`. Macros go on the food they belong to ("protein 4 g" follows the bread); if unclear which, ask. Nothing is asked or created for the food. The book resolves like an exercise.
@@ -292,7 +291,7 @@ exo log <<'EOF'
 EOF
 ```
 
-### 6. A meal never seen before: a dry run (terminal, Ukrainian)
+### 6. A meal never seen before: a dry run (terminal)
 
 `exo log --dry-run` checks a batch and writes nothing. A dish the log has never had is not a question: it comes back as a batch that would be logged.
 
@@ -312,7 +311,7 @@ food.meal · 2026-11-23
 
 Send the same batch without `--dry-run` to log it.
 
-### 7. Unknown activity and the confirm round-trip (Telegram, Ukrainian)
+### 7. Unknown activity and the confirm round-trip (Telegram)
 
 User (chat 42, message 1005): "sparred 40 min"
 
@@ -342,7 +341,7 @@ Synced.
 
 Relay it. If the user says "no", run nothing.
 
-### 8. "No, it was something else" (Telegram, Ukrainian)
+### 8. "No, it was something else" (Telegram)
 
 The reply to "pressed dumbbells 12x45" said `Learned: "pressed dumbbells" = "dumbbell bench press"` and the user answers (chat 42, message 1010): "no, that was the machine press". One sentence, no questions: find the event id, move the set, withdraw the wrong alias.
 
@@ -371,7 +370,7 @@ Synced.
 
 Repeat `exo fix` for every event of that capture, then tell the user in one line what was moved. The next "pressed dumbbells" is `unresolved` again and you decide again.
 
-### 9. "That new one is the same as ..." (terminal, Ukrainian)
+### 9. "That new one is the same as ..." (terminal)
 
 The agent created `cable row` for "pull horizontal" and the user answers: "it is the same seated row to the waist". Merge the new entity into the old one; its events and aliases follow.
 
@@ -384,7 +383,7 @@ Merged "cable row" into "seated cable row" (gym.set exercise): 1 event moved; 1 
 Synced.
 ```
 
-### 10. Undo (Telegram, Ukrainian)
+### 10. Undo (Telegram)
 
 User (chat 42, message 1007): "undo the last one". Pass their words and the message key, so the undo is recorded and a redelivery cannot undo a second entry:
 
@@ -401,7 +400,7 @@ Synced.
 
 Relay what it removed. A redelivery prints `Already done: this request was applied earlier (capture <id>).` (exit 0): success, say it was already undone. To undo an older entry use the capture id from its `Undo:` line instead of `last`; in the terminal omit `--dedupe`.
 
-### 11. Correct one value (Telegram, Ukrainian)
+### 11. Correct one value (Telegram)
 
 User (chat 42, message 1008): "weight was 81.9, not 82.4". First find the event id (pick the row with 82.4; ask if several could match), then fix it:
 
@@ -421,7 +420,7 @@ Synced.
 
 For a set, change an attribute: `kg=90`, `reps=8`; `at=2026-11-22` moves the day. `--dedupe` needs `--text`.
 
-### 12. Weekly question (Telegram, Ukrainian)
+### 12. Weekly question (Telegram)
 
 User: "how much boxing this week?"
 

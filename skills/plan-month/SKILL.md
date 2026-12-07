@@ -1,7 +1,7 @@
 ---
 name: plan-month
 description: Be the user's second pair of eyes when they plan a month. Gathers what they would otherwise dig for (how the month went, the rocks, the weeks' Focus results, dates coming up in the GPS, projects and tickets, gaps in the cascade, the circles, the power habit), asks the method's questions one at a time, checks their answers against the method's tests once, and scaffolds the section through the exo CLI on their yes. They decide and writes the rocks. Use for /plan-month, "plan the month", "plan for January", "monthly reset", "monthly reset", "plan next month", and the last Sunday of a month. The quarter has its own skill, plan-quarter; the year, plan-year.
-triggers: ["/plan-month", "plan the month", "monthly plan", "monthly reset", "monthly reset", "plan next month"]
+triggers: ["/plan-month", "plan the month", "monthly plan", "monthly reset", "plan next month"]
 ---
 
 # Plan the month

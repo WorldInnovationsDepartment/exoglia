@@ -25,7 +25,7 @@ export const DEFAULT_AGG: Readonly<Record<ValueType, Agg>> = {
 /** One accepted input unit: canonical value = input × mul ÷ div. */
 export type InputUnit = { unit: string; mul: number; div: number };
 
-/** Accepted input units per dimensioned type, in the docs' order (Latin, then Ukrainian). */
+/** Accepted input units per dimensioned type, in the docs' order (Latin, then Cyrillic). */
 export const INPUT_UNITS: Readonly<Record<DimensionedType, readonly InputUnit[]>> = {
   duration: [
     { unit: "min", mul: 1, div: 1 },

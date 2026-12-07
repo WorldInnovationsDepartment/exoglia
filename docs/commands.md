@@ -307,12 +307,12 @@ EOF
 Nothing logged: 2 names do not resolve. Decide what each means from the candidates and send the same batch again with a hint on its events; do not ask the user.
 1. exercise "pull-ups" (gym.set, event 1): no exact match, similar names exist. Candidates:
    - "pull-up"
-   - "dumbbell bench press"; also "dumbbell press"
    - "cable pull vertical"
+   - "dumbbell bench press"; also "dumbbell press"
 2. exercise "dips" (gym.set, event 2): no exact or close match. Candidates:
+   - "cable pull vertical"
    - "dumbbell bench press"; also "dumbbell press"
    - "pull-up"
-   - "cable pull vertical"
 Hint for an existing one: "same_as": "<candidate name or metric id>". For a new entity: "create": true, "suggest": {"name": "<English canonical name>", "description": "...", "facets": {...}}. For a new metric: "create": true (it is proposed for confirmation).
 Logged 2 events · capture <id>
 gym.set · 2026-11-23
@@ -833,9 +833,9 @@ exo --vault fixtures/vault query "select attrs->>'\$.exercise' as exercise, coun
 (no rows)
 | exercise | sets |
 | --- | --- |
+| cable pull vertical | 3 |
 | dumbbell bench press | 5 |
 | pull-up | 6 |
-| cable pull vertical | 3 |
 ```
 
 The validator is a tokenizer, not a pattern match. It refuses a second statement, any statement
@@ -1044,17 +1044,17 @@ exo --vault fixtures/vault --json entities --metric habit.read
 ```text
 | metric | title | type | unit | agg | entity | aliases | goal_week | goal_month |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| body.weight | Body weight | mass | kg | last |  | weight, body weight, weight |  |  |
-| food.meal | Meal | energy | kcal | sum | item | meal, food, meal |  |  |
-| gym.set | Gym set | set | sets | count | exercise | set, sets, set, sets |  |  |
-| habit.read | Reading | duration | min | sum | book | reading, reading |  |  |
-| sport.basketball | Basketball | duration | min | sum |  | basketball, basketball | 90 |  |
-| sport.boxing | Boxing | duration | min | sum |  | boxing, boxing | 210 |  |
+| body.weight | Body weight | mass | kg | last |  | weight, body weight, peso |  |  |
+| food.meal | Meal | energy | kcal | sum | item | meal, food, comida |  |  |
+| gym.set | Gym set | set | sets | count | exercise | set, sets, serie, series |  |  |
+| habit.read | Reading | duration | min | sum | book | reading, lectura |  |  |
+| sport.basketball | Basketball | duration | min | sum |  | basketball, baloncesto | 90 |  |
+| sport.boxing | Boxing | duration | min | sum |  | boxing, boxeo | 210 |  |
 | metric | kind | name | description | facets | tags | aliases |
 | --- | --- | --- | --- | --- | --- | --- |
+| gym.set | exercise | cable pull vertical |  |  | back, pull |  |
 | gym.set | exercise | dumbbell bench press |  |  | chest, push | dumbbell press |
 | gym.set | exercise | pull-up |  |  | back, pull |  |
-| gym.set | exercise | cable pull vertical |  |  | back, pull |  |
 {"status":"ok","entities":[{"metric":"habit.read","kind":"book","name":"thinking in systems","description":null,"facets":{},"tags":["nonfiction"],"aliases":[],"src":"relay","recorded_at":"2026-11-03T20:15:00.000Z"}]}
 ```
 
@@ -1244,8 +1244,8 @@ Top kg per exercise (timeseries)
 from 2026-09-07 to 2026-11-23, today 2026-11-23; data as of 2026-11-23T08:30:00.000Z
 | week | series | top_kg |
 | --- | --- | --- |
-| 2026-W45 | dumbbell bench press | 68 |
 | 2026-W45 | cable pull vertical | 50 |
+| 2026-W45 | dumbbell bench press | 68 |
 | 2026-W47 | dumbbell bench press | 62.5 |
 ```
 

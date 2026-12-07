@@ -22,7 +22,7 @@ environment problem (relay it; never repair git or the vault yourself).
 ## Which day
 
 - **No day word**: today, `--day`.
-- **A day word** («tomorrow», «the day after tomorrow», «on Thursday», «on Friday», «tomorrow», «on Thursday», «12.12»):
+- **A day word** («tomorrow», «the day after tomorrow», «on Thursday», «on Friday», «12.12»):
   `--on <YYYY-MM-DD>`, worked out from today in Europe/Kyiv (run `date` if unsure). A weekday means
   the next one from today, today included. Say the date in the reply, so a wrong guess is seen at once.
 - The day must fall in the active week, from today to its Sunday (from Friday, once next week's note

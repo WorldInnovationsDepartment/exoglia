@@ -9,7 +9,7 @@ metric: sport.boxing
 value_type: duration
 unit: min
 agg: sum
-aliases: [boxing, boxing]
+aliases: [boxing, boxeo]
 goal_week: 210
 ---
 

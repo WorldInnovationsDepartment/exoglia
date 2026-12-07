@@ -320,7 +320,7 @@ describe("tasks (3.5, 3.10)", () => {
     const r = await v.exo(["--json", "task", "done", "buy"]);
     expect(r.code).toBe(1);
     const cands = ((r.json as J).details as { candidates: J[] }).candidates;
-    expect(cands.map((c) => c.text)).toEqual(["buy mulch", "buy batteries"]);
+    expect(cands.map((c) => c.text)).toEqual(["buy mulch", "buy batteries", "buy boards"]);
     expect(v.git(["status", "--porcelain"])).toBe("");
   });
 

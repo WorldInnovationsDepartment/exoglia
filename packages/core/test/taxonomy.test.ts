@@ -230,7 +230,7 @@ describe("resolution follows merges (1.3)", () => {
     expect(reg.problems).toEqual([]);
     for (const n of ["vertical pull", "Vertical Pull", "vp", "cable pull vertical", "pull vertical", "lat pulldown"]) expect(resolvedName(reg, n)).toBe("lat pulldown");
     expect(reg.entitiesOf("gym.set").map((e) => e.name)).toEqual(["lat pulldown"]);
-    expect(reg.entitiesOf("gym.set")[0]!.aliases).toEqual(["vertical pull", "vp", "cable pull vertical", "pull vertical"]);
+    expect(reg.entitiesOf("gym.set")[0]!.aliases).toEqual(["cable pull vertical", "pull vertical", "vertical pull", "vp"]);
     expect(reg.entity("gym.set", "exercise", "vertical pull")).toMatchObject({ name: "vertical pull", merged_into: "lat pulldown" });
     expect(reg.canonicalEntity("gym.set", "VP")?.name).toBe("lat pulldown");
     expect(reg.canonicalEntity("gym.set", "lat pull")).toBeUndefined();
@@ -243,7 +243,7 @@ describe("resolution follows merges (1.3)", () => {
   test("a withdrawn merge: the entity is separate again; a newer merge beats every withdrawal", () => {
     const withdrawn = build([...base, merge(10, "vertical pull", "lat pulldown"), unmerge(12, "vertical pull")]);
     expect(resolvedName(withdrawn, "vp")).toBe("vertical pull");
-    expect(withdrawn.entitiesOf("gym.set").map((e) => e.name)).toEqual(["lat pulldown", "vertical pull", "cable pull vertical"]);
+    expect(withdrawn.entitiesOf("gym.set").map((e) => e.name)).toEqual(["cable pull vertical", "lat pulldown", "vertical pull"]);
     const again = build([...base, merge(10, "vertical pull", "lat pulldown"), unmerge(12, "vertical pull"), merge(13, "vertical pull", "lat pulldown")]);
     expect(resolvedName(again, "vp")).toBe("lat pulldown");
     const oldWithdrawal = build([...base, unmerge(9, "vertical pull"), merge(10, "vertical pull", "lat pulldown")]);
@@ -277,10 +277,10 @@ describe("resolution follows merges (1.3)", () => {
   test("candidates: close matches first, then the other entities with description and facets", () => {
     const reg = build([...base, entity(5, "dumbbell bench press", { facets: { equipment: "dumbbell" } }), entity(6, "barbell bench press"), merge(10, "vertical pull", "lat pulldown")]);
     const c = entityCandidates(reg, "gym.set", "dumbell bench pres");
-    expect(c.map((x) => x.name)).toEqual(["dumbbell bench press", "barbell bench press", "lat pulldown", "cable pull vertical"]);
+    expect(c.map((x) => x.name)).toEqual(["dumbbell bench press", "barbell bench press", "cable pull vertical", "lat pulldown"]);
     expect(c[0]!.score).toBeGreaterThan(0.8);
-    expect(c[2]).toEqual({ name: "lat pulldown", kind: "exercise", description: "cable, bar to chest", facets: { equipment: "cable", muscle: "back", movement: "pull" }, aliases: ["vertical pull", "vp"] });
-    expect(entityCandidates(reg, "gym.set", "zzz").map((x) => x.name)).toEqual(["barbell bench press", "dumbbell bench press", "lat pulldown", "cable pull vertical"]);
+    expect(c[3]).toEqual({ name: "lat pulldown", kind: "exercise", description: "cable, bar to chest", facets: { equipment: "cable", muscle: "back", movement: "pull" }, aliases: ["vertical pull", "vp"] });
+    expect(entityCandidates(reg, "gym.set", "zzz").map((x) => x.name)).toEqual(["barbell bench press", "cable pull vertical", "dumbbell bench press", "lat pulldown"]);
   });
 
   test("mergeRecordIds lists every merge and merge-removed of the same source", () => {
@@ -418,7 +418,7 @@ describe("canonical names in the views (2.1, 2.2)", () => {
     expect(rows(db, "select name, description, facets, tags, aliases from entities where name = 'dumbbell bench press'")).toEqual([
       ["dumbbell bench press", "two dumbbells", '{"equipment":"dumbbell","muscle":"chest","movement":"push"}', '["dumbbell","chest","push"]', "[]"],
     ]);
-    expect(rows(db, "select name, aliases from entities where name = 'lat pulldown'")).toEqual([["lat pulldown", '["vertical pull","cable pull vertical"]']]);
+    expect(rows(db, "select name, aliases from entities where name = 'lat pulldown'")).toEqual([["lat pulldown", '["cable pull vertical","vertical pull"]']]);
     expect(rows(db, "select count(*) from entities")).toEqual([[3]]);
     db.close();
   });

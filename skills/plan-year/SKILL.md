@@ -1,7 +1,7 @@
 ---
 name: plan-year
 description: Be the user's second pair of eyes when they plan a year or renew their GPS. Gathers what they would otherwise dig for (where every priority, strategy and personal goal stands, five-year goals with nothing under them, gaps in the cascade of quarters, months and weeks, the circles, the values, projects serving nothing, dates already fixed next year), walks the method's order (values, circles, someday and five-year goals, the year's goal, priorities and strategies, personal goals, time off) one question at a time, checks their answers against the method's tests once, and scaffolds the note through the exo CLI on their yes. They decide and writes every goal. Use for /plan-year, "plan the year", "plan for 2027", "yearly plan", "new GPS", "year review", "plan the year", "year review", "renew the GPS", in December and in July. The quarter has its own skill, plan-quarter; the month, plan-month.
-triggers: ["/plan-year", "plan the year", "yearly plan", "new GPS", "year review", "plan the year", "year review", "renew the GPS"]
+triggers: ["/plan-year", "plan the year", "yearly plan", "new GPS", "year review", "renew the GPS"]
 ---
 
 # Plan the year

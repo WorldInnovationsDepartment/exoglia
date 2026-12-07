@@ -9,7 +9,7 @@ metric: food.meal
 value_type: energy
 unit: kcal
 agg: sum
-aliases: [meal, food, meal]
+aliases: [meal, food, comida]
 entity: item
 ---
 

@@ -779,7 +779,7 @@ function upperFirst(s: string): string {
 /**
  * Proposes a new metric for a name that resolved to none. The caller's `suggest` wins field by
  * field; otherwise the value type and canonical unit are inferred from the unit (`min`/`h`/`s` →
- * duration/min, `kg`/`g`/`lb` → mass/kg, `kcal`/`kj` → energy/kcal, Ukrainian spellings too; a
+ * duration/min, `kg`/`g`/`lb` → mass/kg, `kcal`/`kj` → energy/kcal, Cyrillic spellings too; a
  * value with no unit or another unit → number with that unit as its label; no value → boolean),
  * `agg` defaults by type, the id defaults to `misc.<slug>`, the title to the name with a capital
  * first letter, and the original name is always among the aliases. The result is validated like a

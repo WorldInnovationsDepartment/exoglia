@@ -88,7 +88,7 @@ describe("spec scenarios", () => {
     expect(r.kind).toBe("exact");
     if (r.kind === "exact") {
       expect(r.target.metric).toBe("sport.boxing");
-      expect(r.matched).toBe("boxing");
+      expect(r.matched).toBe("Boxing");
     }
   });
 
@@ -160,7 +160,7 @@ describe("spec scenarios", () => {
 
   test("learned metric aliases join the metric's aliases and resolve", () => {
     const reg = build([alias(20, "sparring boxing", { metric: "sport.boxing" }, { capture: CAP2 })]);
-    expect(reg.metric("sport.boxing")?.aliases).toEqual(["boxing", "boxing", "sparring boxing"]);
+    expect(reg.metric("sport.boxing")?.aliases).toEqual(["boxing", "boxeo", "sparring boxing"]);
     const r = reg.resolveMetric("Sparring boxing");
     expect(r.kind === "exact" && r.target.metric).toBe("sport.boxing");
   });
@@ -253,12 +253,12 @@ describe("conflicts", () => {
   test("a note alias equal to another metric's alias → alias-conflict; a metric id still wins exactly", () => {
     const notes = [
       ...realNotes(),
-      { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxing, sport.boxing]\n---\n" },
+      { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxeo, sport.boxing]\n---\n" },
     ];
     const reg = build([], notes);
     const codes = reg.problems.map((p) => p.code);
     expect(codes.filter((c) => c === "alias-conflict")).toHaveLength(2);
-    expect(reg.resolveMetric("boxing").kind).toBe("close");
+    expect(reg.resolveMetric("boxeo").kind).toBe("close");
     const byId = reg.resolveMetric("sport.boxing");
     expect(byId.kind === "exact" && byId.target.metric).toBe("sport.boxing");
   });
@@ -370,13 +370,13 @@ describe("proposeMetric", () => {
   test("full suggestion is used field by field; the original name is always an alias", () => {
     const d = ok(
       proposeMetric(reg, {
-        name: "Sparring",
+        name: "Sparring session",
         value: 40,
         unit: "min",
         suggest: { metric: "sport.sparring", title: "Sparring", value_type: "duration", unit: "min", agg: "max", aliases: ["sparring"] },
       }),
     );
-    expect(d).toMatchObject({ title: "Sparring", agg: "max", aliases: ["sparring", "Sparring"] });
+    expect(d).toMatchObject({ title: "Sparring", agg: "max", aliases: ["sparring", "Sparring session"] });
   });
 
   test("no suggestion and an ASCII name → misc.<slug>", () => {
@@ -394,8 +394,8 @@ describe("proposeMetric", () => {
     expect(ok(proposeMetric(reg, { name: "push ups", value: 50, suggest: { value_type: "count" } }))).toMatchObject({ value_type: "count", agg: "sum" });
   });
 
-  test("Cyrillic-only name without a suggested id → problem asking for suggest.metric", () => {
-    const r = proposeMetric(reg, { name: "sparring", value: 40, unit: "min" });
+  test("a non-Latin name without a suggested id → problem asking for suggest.metric", () => {
+    const r = proposeMetric(reg, { name: "πυγμαχία", value: 40, unit: "min" });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.problems[0]?.code).toBe("metric-id-required");
@@ -481,10 +481,10 @@ describe("an ambiguous name and the user's answer", () => {
   test("the same for metrics", () => {
     const notes = [
       ...realNotes(),
-      { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxing]\n---\n" },
+      { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxeo]\n---\n" },
     ];
-    expect(build([], notes).resolveMetric("boxing").kind).toBe("close");
-    const r = build([alias(120, "boxing", { metric: "sport.kickboxing" })], notes).resolveMetric("Boxing");
+    expect(build([], notes).resolveMetric("boxeo").kind).toBe("close");
+    const r = build([alias(120, "boxeo", { metric: "sport.kickboxing" })], notes).resolveMetric("Boxeo");
     expect(r.kind === "exact" && r.target.metric).toBe("sport.kickboxing");
   });
 });

@@ -216,7 +216,7 @@ function build(): string {
 
   // Week 2026-W47 (Nov 16-22)
   b.log("mac", "2026-11-16T18:00:00.000Z", { text: "boxing 2 h", tz, events: [{ name: "boxing", value: 2, unit: "h" }] }, "logged");
-  // Gym session B: the Ukrainian name of an exercise is learned as an alias by the batch's hint.
+  // Gym session B: another name of an exercise is learned as an alias by the batch's hint.
   const sessionB = b.log(
     "relay",
     "2026-11-18T17:30:00.000Z",

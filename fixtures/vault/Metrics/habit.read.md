@@ -9,7 +9,7 @@ metric: habit.read
 value_type: duration
 unit: min
 agg: sum
-aliases: [reading, reading]
+aliases: [reading, lectura]
 entity: book
 ---
 

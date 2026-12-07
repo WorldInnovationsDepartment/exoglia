@@ -39,13 +39,13 @@ describe("the six real metric notes", () => {
       unit: "min",
       agg: "sum",
       entity: null,
-      aliases: ["boxing", "boxing"],
+      aliases: ["boxing", "boxeo"],
       tags: ["metric", "sport"],
       goal_week: 210,
       goal_month: null,
       path: "Metrics/sport.boxing.md",
     });
-    expect(def(parsed["Metrics/sport.basketball.md"]!)).toMatchObject({ value_type: "duration", unit: "min", goal_week: 90, aliases: ["basketball", "basketball"] });
+    expect(def(parsed["Metrics/sport.basketball.md"]!)).toMatchObject({ value_type: "duration", unit: "min", goal_week: 90, aliases: ["basketball", "baloncesto"] });
     expect(def(parsed["Metrics/gym.set.md"]!)).toEqual({
       metric: "gym.set",
       title: "Gym set",
@@ -53,7 +53,7 @@ describe("the six real metric notes", () => {
       unit: "sets",
       agg: "count",
       entity: "exercise",
-      aliases: ["set", "sets", "set", "sets"],
+      aliases: ["set", "sets", "serie", "series"],
       tags: ["metric", "gym"],
       goal_week: null,
       goal_month: null,
@@ -65,14 +65,14 @@ describe("the six real metric notes", () => {
       unit: "kg",
       agg: "last",
       entity: null,
-      aliases: ["weight", "body weight", "weight"],
+      aliases: ["weight", "body weight", "peso"],
     });
     expect(def(parsed["Metrics/food.meal.md"]!)).toMatchObject({
       value_type: "energy",
       unit: "kcal",
       agg: "sum",
       entity: "item",
-      aliases: ["meal", "food", "meal"],
+      aliases: ["meal", "food", "comida"],
       tags: ["metric", "food"],
     });
     expect(def(parsed["Metrics/habit.read.md"]!)).toMatchObject({
@@ -81,7 +81,7 @@ describe("the six real metric notes", () => {
       unit: "min",
       agg: "sum",
       entity: "book",
-      aliases: ["reading", "reading"],
+      aliases: ["reading", "lectura"],
       goal_week: null,
     });
   });

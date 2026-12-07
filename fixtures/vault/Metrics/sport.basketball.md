@@ -9,7 +9,7 @@ metric: sport.basketball
 value_type: duration
 unit: min
 agg: sum
-aliases: [basketball, basketball]
+aliases: [basketball, baloncesto]
 goal_week: 90
 ---
 

@@ -9,7 +9,7 @@ metric: gym.set
 value_type: set
 unit: sets
 agg: count
-aliases: [set, sets, set, sets]
+aliases: [set, sets, serie, series]
 entity: exercise
 ---
 

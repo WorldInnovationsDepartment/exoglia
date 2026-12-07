@@ -380,24 +380,24 @@ describe("timed exercise mapping", () => {
 
   test("a non-ASCII timed name without --map fails with the hint and writes nothing; with --map it works", async () => {
     const data = fixture();
-    data.exercises.find((e) => e.id === 6)!.name = "Jump rope";
-    data.exercises.find((e) => e.id === 6)!.name_key = "jump rope";
+    data.exercises.find((e) => e.id === 6)!.name = "Σχοινάκι";
+    data.exercises.find((e) => e.id === 6)!.name_key = "σχοινάκι";
     const file = exportFile(data);
     const v = makeVault();
     const before = snapshot(v);
     const r = await imp(v, file);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("exercises #6");
-    expect(r.stderr).toContain('--map "Jump rope=<metric id>"');
+    expect(r.stderr).toContain('--map "Σχοινάκι=<metric id>"');
     expect(snapshot(v)).toEqual(before);
 
-    const ok = await imp(v, file, "--map", "Jump rope=sport.rope", "--json");
+    const ok = await imp(v, file, "--map", "Σχοινάκι=sport.rope", "--json");
     expect(ok.code).toBe(0);
     const j = ok.json as Row;
-    expect(j.timed).toContainEqual({ exercise: "Jump rope", exercise_id: 6, entries: 1, metric: "sport.rope", how: "mapped-created" });
+    expect(j.timed).toContainEqual({ exercise: "Σχοινάκι", exercise_id: 6, entries: 1, metric: "sport.rope", how: "mapped-created" });
     expect(byKey(v, "workout_entries", 18).metric).toBe("sport.rope");
     const parsed = parseMetricNote("Metrics/sport.rope.md", v.read("Metrics/sport.rope.md"));
-    expect(parsed.kind === "metric" && parsed.def.aliases).toEqual(["Jump rope"]);
+    expect(parsed.kind === "metric" && parsed.def.aliases).toEqual(["Σχοινάκι"]);
     expect(parsed.kind === "metric" && parsed.def.goal_week).toBe(100);
   });
 
@@ -451,8 +451,8 @@ describe("entities", () => {
     const vault = loadVault(v.root);
     expect(vault.registry.entitiesOf("gym.set").map((e) => [e.name, e.tags, e.src])).toEqual([
       ["bench press", ["chest", "push"], "import-wetware"],
-      ["calf raise", ["legs"], "import-wetware"],
       ["cable pull vertical", ["back", "pull"], "import-wetware"],
+      ["calf raise", ["legs"], "import-wetware"],
     ]);
     const again = await imp(v, FIXTURE, "--json");
     expect((again.json as Row).entities).toEqual({

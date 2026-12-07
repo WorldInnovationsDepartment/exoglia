@@ -184,7 +184,7 @@ task, and callout lines (`> …`: the inbox embed, the delegated block) are neve
   of weekly notes, ending at the active one, that hold a line with the same text.
 - **Done history.** A checked task in any weekly note or inbox counts as done on its `completion`
   date, or on the last day of its note's week when it has none.
-- **Handles.** Listings print a handle per task (`@wf5c0x2`): a hash of the note, the line and its
+- **Handles.** Listings print a handle per task (`@052cw28`): a hash of the note, the line and its
   place among identical lines. It survives lines added above it and changes when the line changes,
   so a command given a handle from an old listing refuses instead of changing the wrong line.
 
@@ -269,21 +269,21 @@ exo --vault fixtures/vault-plan plan tasks --today
 ```text
 | handle | status | task | project or circle | place | age | scheduled | due | owner | ticket |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| @wf5c0x2 | todo | Submit the grant application | Thesis | week | 9w |  |  |  |  |
-| @ae0yy7s | started | rewrite the introduction | Thesis | week | 0d | 2026-11-23 |  |  |  |
-| @vyfjzje | todo | send the draft to the supervisor | Thesis | week | 0d | 2026-11-20 |  |  |  |
+| @052cw28 | todo | Submit the grant application | Thesis | week | 9w |  |  |  |  |
+| @x1p196t | started | rewrite the introduction | Thesis | week | 0d | 2026-11-23 |  |  |  |
+| @mavxrys | todo | send the draft to the supervisor | Thesis | week | 0d | 2026-11-20 |  |  |  |
 | @xe8k98q | todo | idea: a glossary of terms | Thesis | week | 0d |  |  |  |  |
 | @s4d65c0 | todo | print the forms | Thesis | week | 0d |  |  |  |  |
-| @vq4cfav | todo | reread the methods chapter | Thesis | inbox | 7w |  |  |  |  |
+| @4t7kr1a | todo | reread the methods chapter | Thesis | inbox | 7w |  |  |  |  |
 | @2nhdpdq | todo | get the act signed by the department | Thesis | inbox | 3w |  |  |  |  |
 | handle | status | task | project or circle | place | age | scheduled | due | owner | ticket |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| @ae0yy7s | started | rewrite the introduction | Thesis | week | 0d | 2026-11-23 |  |  |  |
+| @x1p196t | started | rewrite the introduction | Thesis | week | 0d | 2026-11-23 |  |  |  |
 
 Days that passed (1):
 | handle | task | project or circle | scheduled | days |
 | --- | --- | --- | --- | --- |
-| @vyfjzje | send the draft to the supervisor | Thesis | 2026-11-20 | 3 |
+| @mavxrys | send the draft to the supervisor | Thesis | 2026-11-20 | 3 |
 ```
 
 `exo plan check` prints every problem and exits 1 when one is an error (an unusable or ambiguous

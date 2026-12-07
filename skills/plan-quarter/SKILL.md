@@ -1,7 +1,7 @@
 ---
 name: plan-quarter
 description: Be the user's second pair of eyes when they plan a quarter. Gathers what they would otherwise dig for (how the ending quarter went against its Focus and commitments, the GPS strategies dated inside the new quarter, goals and circles with nothing planned, project milestones and statuses, fixed dates), asks the method's questions one at a time, checks their answers against the method's tests once, and scaffolds the section through the exo CLI on their yes. They decide and writes the Focus line and the commitments. Use for /plan-quarter, "plan the quarter", "plan for Q1", "quarterly plan", "plan the quarter", "plan next quarter", and the last monthly reset of a quarter. The month has its own skill, plan-month; the year, plan-year.
-triggers: ["/plan-quarter", "plan the quarter", "quarter plan", "quarterly plan", "plan the quarter", "plan next quarter"]
+triggers: ["/plan-quarter", "plan the quarter", "quarter plan", "quarterly plan", "plan next quarter"]
 ---
 
 # Plan the quarter

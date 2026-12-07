@@ -1,7 +1,7 @@
 ---
 name: plan-week
 description: Be the user's second pair of eyes when they plan next week, and write the note through the exo CLI on their yes. Gathers what they would otherwise dig for (how the ending week went, dates in the coming week, what slipped, this month's rocks, projects with nothing next week, delegated tickets and family to-dos due, habits, a preview of the new note), asks the method's questions one at a time, checks their answers once, then creates the note and makes their task changes on their yes. They decide the tasks and writes the Focus line. Use for /plan-week, "plan the week", "plan for next week", "draft next week", "draft next week", "plan next week", and weekly planning from Friday to Sunday. The month has its own skill, plan-month; the quarter, plan-quarter; the year, plan-year.
-triggers: ["/plan-week", "plan the week", "plan for next week", "draft next week", "weekly planning", "draft next week", "plan next week"]
+triggers: ["/plan-week", "plan the week", "plan for next week", "draft next week", "weekly planning", "plan next week"]
 ---
 
 # Plan the week

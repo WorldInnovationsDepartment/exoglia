@@ -9,7 +9,7 @@ metric: body.weight
 value_type: mass
 unit: kg
 agg: last
-aliases: [weight, body weight, weight]
+aliases: [weight, body weight, peso]
 ---
 
 # Body weight

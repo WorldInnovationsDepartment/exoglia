@@ -15,12 +15,12 @@ test("exo metrics lists all six seeded metrics with units and the two goals", as
     [
       "| metric | title | type | unit | agg | entity | aliases | goal_week | goal_month |",
       "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-      "| body.weight | Body weight | mass | kg | last |  | weight, body weight, weight |  |  |",
-      "| food.meal | Meal | energy | kcal | sum | item | meal, food, meal |  |  |",
-      "| gym.set | Gym set | set | sets | count | exercise | set, sets, set, sets |  |  |",
-      "| habit.read | Reading | duration | min | sum | book | reading, reading |  |  |",
-      "| sport.basketball | Basketball | duration | min | sum |  | basketball, basketball | 90 |  |",
-      "| sport.boxing | Boxing | duration | min | sum |  | boxing, boxing | 210 |  |",
+      "| body.weight | Body weight | mass | kg | last |  | weight, body weight, peso |  |  |",
+      "| food.meal | Meal | energy | kcal | sum | item | meal, food, comida |  |  |",
+      "| gym.set | Gym set | set | sets | count | exercise | set, sets, serie, series |  |  |",
+      "| habit.read | Reading | duration | min | sum | book | reading, lectura |  |  |",
+      "| sport.basketball | Basketball | duration | min | sum |  | basketball, baloncesto | 90 |  |",
+      "| sport.boxing | Boxing | duration | min | sum |  | boxing, boxeo | 210 |  |",
       "",
     ].join("\n"),
   );
@@ -35,7 +35,7 @@ test("exo metrics --json returns six MetricDef objects", async () => {
   expect(o.metrics.map((m) => m.metric)).toEqual(SIX);
   const boxing = o.metrics.find((m) => m.metric === "sport.boxing")!;
   expect(boxing).toMatchObject({ title: "Boxing", value_type: "duration", unit: "min", agg: "sum", entity: null, goal_week: 210, goal_month: null, path: "Metrics/sport.boxing.md" });
-  expect(boxing.aliases).toEqual(["boxing", "boxing"]);
+  expect(boxing.aliases).toEqual(["boxing", "boxeo"]);
 });
 
 test("exo metrics with no notes prints the header and (no rows)", async () => {
@@ -49,7 +49,7 @@ test("exo metrics with no notes prints the header and (no rows)", async () => {
 
 test("exo metrics reports registry warnings on stderr, one line each", async () => {
   const v = makeVault();
-  v.write("Metrics/sport.boxing2.md", v.read("Metrics/sport.boxing.md").replace("metric: sport.boxing", "metric: sport.boxing2").replace("aliases: [boxing, boxing]", "aliases: [boxing]"));
+  v.write("Metrics/sport.boxing2.md", v.read("Metrics/sport.boxing.md").replace("metric: sport.boxing", "metric: sport.boxing2").replace("aliases: [boxing, boxeo]", "aliases: [boxing]"));
   const r = await v.exo(["metrics"]);
   expect(r.code).toBe(0);
   expect(r.stderr.trim()).not.toBe("");
@@ -76,8 +76,8 @@ test("exo entities lists both exercises with tags and the learned alias", async 
     [
       "| metric | kind | name | description | facets | tags | aliases |",
       "| --- | --- | --- | --- | --- | --- | --- |",
-      "| gym.set | exercise | dumbbell bench press |  |  | chest, push | dumbbell press |",
       "| gym.set | exercise | cable pull vertical |  |  | back |  |",
+      "| gym.set | exercise | dumbbell bench press |  |  | chest, push | dumbbell press |",
       "| habit.read | book | thinking in systems |  |  | systems |  |",
       "",
     ].join("\n"),
@@ -93,8 +93,8 @@ test("exo entities --metric gym.set filters", async () => {
   const j = await v.exo(["--json", "entities", "--metric=gym.set"]);
   const o = j.json as { status: string; entities: { name: string; tags: string[]; aliases: string[] }[] };
   expect(o.status).toBe("ok");
-  expect(o.entities.map((e) => e.name)).toEqual(["dumbbell bench press", "cable pull vertical"]);
-  expect(o.entities[0]).toMatchObject({ tags: ["chest", "push"], aliases: ["dumbbell press"], metric: "gym.set", kind: "exercise" });
+  expect(o.entities.map((e) => e.name)).toEqual(["cable pull vertical", "dumbbell bench press"]);
+  expect(o.entities[1]).toMatchObject({ tags: ["chest", "push"], aliases: ["dumbbell press"], metric: "gym.set", kind: "exercise" });
 });
 
 test("exo entities --metric with an undeclared id is a usage error naming it", async () => {
@@ -186,7 +186,7 @@ test("exo entities on a merged registry: one row with description, facets and ev
     [
       "| metric | kind | name | description | facets | tags | aliases |",
       "| --- | --- | --- | --- | --- | --- | --- |",
-      "| gym.set | exercise | lat pulldown | cable, bar pulled to the chest | equipment=cable, muscle=back, movement=pull | cable, back, pull | vertical pull, cable pull vertical, pull vertical |",
+      "| gym.set | exercise | lat pulldown | cable, bar pulled to the chest | equipment=cable, muscle=back, movement=pull | cable, back, pull | cable pull vertical, pull vertical, vertical pull |",
       "",
     ].join("\n"),
   );
@@ -201,7 +201,7 @@ test("exo entities on a merged registry: one row with description, facets and ev
         description: "cable, bar pulled to the chest",
         facets: { equipment: "cable", muscle: "back", movement: "pull" },
         tags: ["cable", "back", "pull"],
-        aliases: ["vertical pull", "cable pull vertical", "pull vertical"],
+        aliases: ["cable pull vertical", "pull vertical", "vertical pull"],
         src: "mac",
         recorded_at: "2026-11-23T09:00:00.000Z",
       },

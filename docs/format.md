@@ -176,7 +176,7 @@ metric: sport.boxing
 value_type: duration   # duration | mass | energy | count | set | boolean | number
 unit: min
 agg: sum               # sum | count | max | avg | last
-aliases: [boxing, boxing]
+aliases: [boxing, boxeo]
 goal_week: 210         # optional
 goal_month: 900        # optional
 entity: exercise       # optional: the attrs key that names an entity (gym.set → exercise)

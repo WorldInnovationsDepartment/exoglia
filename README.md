@@ -33,7 +33,7 @@ Your metrics and your plan, kept in an Obsidian vault by one CLI, one plugin and
 |---|---|
 | **`exo`** | One CLI, the only write path. Log a workout, fix or undo it, query in SQL, plan the week, move tasks. |
 | **Exo-Map** | An Obsidian plugin: live charts for every ` ```exo ` block and four views of the plan, on Mac and iPhone. |
-| **Skills** | Agents log "boxing 90 min" or plan next week through `exo`, in Ukrainian or English. |
+| **Skills** | Agents log "boxing 90 min" or plan next week through `exo`, in the user's language. |
 
 Everything is plain Markdown and JSON Lines in git. Records are appended, never edited, and you write the goals
 yourself.

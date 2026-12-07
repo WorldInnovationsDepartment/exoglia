@@ -1,8 +1,7 @@
 ---
 name: plan
 description: "Work the user's life plan through the `exo` CLI: the vision, the year note (GPS, personal goals, quarters, months), projects with roadmaps and inboxes, the weekly note's tasks, tickets from Linear and Jira, the family's to-dos from Notion and delegated work. Use to add, finish or move a task ('add a task', 'done', 'move it to the inbox'), plan the week, review stale projects, create a ticket for someone ('create a ticket for Igor'), add a family to-do for a family member or for the user ('add a task for my wife', 'put it in family'), report on delegated work and family to-dos ('what about delegated', 'what does Marko have', 'what is in family'), and write the Sunday accountability report. Ukrainian or English."
-triggers: ["add a task", "done", "move", "inbox", "plan the week", "weekly plan", "project review", "migration", "create a ticket",
-  "assigned", "delegated", "what does Marko have", "family tasks", "what is in family", "family to-do", "add a task", "plan the week", "weekly planning", "review projects", "create a ticket", "delegated", "sunday report"]
+triggers: ["add a task", "done", "move", "inbox", "plan the week", "weekly plan", "project review", "create a ticket", "assigned", "delegated", "what does Marko have", "family tasks", "what is in family", "family to-do", "weekly planning", "review projects", "sunday report"]
 metadata:
   hermes:
     tags:
@@ -120,7 +119,7 @@ after the same draft and yes.
 
 The family keeps its to-dos in a Notion database: the tracker source of `kind: notion` in
 `Plan/Trackers.md` (`family`). The family members whose to-dos go there are listed under `people:`
-with that source; Ukrainian case forms of a name ("Marta's", "to Marta") name the same person. The hourly
+with that source; inflected forms of a name, in languages that decline names, name the same person. The hourly
 refresh reads every open to-do. All of them belong to the project Family (Personal life, `maintain`),
 whose `tracker` links the database. The user's own to-dos (they are among the assignees, alone
 or with someone) become lines in the Family inbox (`Projects/Personal/Family/INBOX.md`) with
@@ -150,7 +149,7 @@ source); the tool adds their line to the Family inbox at once: quote it in the r
 `--project` for family to-dos. A change goes through `exo tracker update FAM-n --title/--assignee/--due`
 after the same draft and yes; a description is never changed.
 
-"what is in family?", "what does <name>?": `exo --json plan delegated --by person`, the person's group and
+"what is in family?", "what does <name> have?": `exo --json plan delegated --by person`, the person's group and
 `unassigned`: overdue and due soon first, then the count. Nothing is written.
 
 Write nothing to Notion otherwise: never create, reassign, retitle or close a family to-do on your

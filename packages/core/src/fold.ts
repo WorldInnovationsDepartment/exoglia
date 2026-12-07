@@ -2,7 +2,7 @@
 
 const MARK_RE = /\p{M}/u;
 const LATIN_RE = /\p{Script=Latin}/u;
-/** Typographic apostrophes and look-alikes → `'` (U+02BC is the Ukrainian apostrophe). */
+/** Typographic apostrophes and look-alikes → `'` (U+02BC is the modifier-letter apostrophe). */
 const APOSTROPHE_RE = /[‘’‚‛′‵ʹʻʼʽ´`＇]/gu;
 /** Hyphens, dashes and minus signs → `-`. */
 const DASH_RE = /[‐‑‒–—―−⸺⸻﹘﹣－]/gu;

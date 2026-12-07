@@ -1,7 +1,7 @@
 ---
 name: w
 description: Add one or more tasks to the week, in the user's words, through the exo CLI. "/w write the introduction", "/w Studies: write the introduction", "/w Exoglia: map zoom; Initech: roadmap security by 11.12". Each line becomes a task in the active weekly note under the project or circle they name, or under Inbox when they name none. Use for /w, "for the week:", "into the week:", "a task for the week", "add to the week", "this week:". For a task on a day use /d; for the whole weekly plan, /plan-week.
-triggers: ["/w", "for the week:", "into the week:", "a task for the week", "add to the week", "add to the week", "this week:"]
+triggers: ["/w", "for the week:", "into the week:", "a task for the week", "add to the week", "this week:"]
 ---
 
 # /w: a task for the week
@@ -31,11 +31,11 @@ answers that the current week has no note, relay it: `exo week new` makes it (on
 2. **The project or circle is theirs.** A prefix before a colon or a dash («Studies: …», «Exoglia — …»),
    or words like «in Studies», «for Exoglia», «with Initech», names it: pass it as they wrote it with
    `--project <name>` (or `--circle <name>` for a circle of life such as Health or Key relationships);
-   the tool resolves aliases and Ukrainian case forms. Without one, add no project: the task goes
+   the tool resolves aliases. Without one, add no project: the task goes
    under Inbox. Never infer a project from what the task is about.
 3. **The text is theirs**, minus the prefix and the date words: no translation, no rewording, no
    capitalisation changes.
-4. **A deadline they state** («by Friday», «by 11.12», «by Friday») becomes `--due <YYYY-MM-DD>`,
+4. **A deadline they state** («by Friday», «by 11.12») becomes `--due <YYYY-MM-DD>`,
    worked out from today in Europe/Kyiv (run `date` if unsure). A day to do it on («on Thursday») is
    not a deadline: that task belongs to /d, so add it with `--on <date>` as /d does.
 5. **Someone else's task** («Marko: the indexes by Friday») gets `--owner <name>`; say that no ticket
@@ -56,7 +56,7 @@ Run the commands one after another; a refused one does not stop the rest.
 
 ## The reply
 
-One line per task, the tool's own line, in their language when they wrote in Ukrainian:
+One line per task, the tool's own line, in the language they wrote in:
 
 ```text
 Added to 2026-W50: Studies · write the introduction; Inbox · buy a present for mum (by Dec 11).

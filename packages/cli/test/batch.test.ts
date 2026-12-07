@@ -267,8 +267,8 @@ describe("resolution and decisions", () => {
     expect(q.outcome).toBe("logged");
     expect(q.records[0]?.metric).toBe("sport.boxing");
   });
-  test("a Cyrillic name with no suggest.metric cannot be proposed (error asks for an id)", () => {
-    const p = plan({ text: "x", events: [{ name: "sparring", value: 40, unit: "min" }] });
+  test("a non-Latin name with no suggest.metric cannot be proposed (error asks for an id)", () => {
+    const p = plan({ text: "x", events: [{ name: "πυγμαχία", value: 40, unit: "min" }] });
     expect(p.outcome).toBe("error");
     expect(p.errors[0]?.message).toContain("suggest.metric");
   });
@@ -364,11 +364,11 @@ describe("ambiguous names, create, metric id typos, rejected inputs", () => {
     expect(s.learned[0]).toMatchObject({ kind: "alias", alias: "press", name: "overhead press", ambiguous: true });
   });
   test("a metric name that matches two metrics is unresolved with metric candidates", () => {
-    const notes = [...realNotes(), { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxing]\n---\n" }];
+    const notes = [...realNotes(), { path: "Metrics/sport.kickboxing.md", text: "---\ntype: metric\nmetric: sport.kickboxing\nvalue_type: duration\nunit: min\naliases: [boxeo]\n---\n" }];
     const v: PlanVault = { ...state(), registry: buildRegistry({ notes, records: [] }), files: { notes } };
-    const m = plan({ text: "x", events: [{ name: "boxing", value: 60 }] }, v);
+    const m = plan({ text: "x", events: [{ name: "boxeo", value: 60 }] }, v);
     expect(m.outcome).toBe("unresolved");
-    expect(m.unresolved[0]).toMatchObject({ kind: "metric", name: "boxing", reason: "ambiguous" });
+    expect(m.unresolved[0]).toMatchObject({ kind: "metric", name: "boxeo", reason: "ambiguous" });
     expect(m.unresolved[0]!.candidates.slice(0, 2).map((c) => ("metric" in c ? c.metric : ""))).toEqual(["sport.boxing", "sport.kickboxing"]);
   });
   test("create: true creates a name close to an existing one at once; it changes nothing for exact names", () => {

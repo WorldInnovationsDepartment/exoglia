@@ -252,7 +252,7 @@ describe("2. a new name close to an existing one", () => {
     const ev = { metric: "sport.rowing", value: 30, unit: "min" };
     const q = await log(v, { text: "rowing 30 min", events: [ev] });
     expect(unresolvedLine(q.stdout)).toBe('1. metric name "sport.rowing" (event 1): no exact match, similar names exist. Candidates:');
-    expect(q.stdout.split("\n")[2]).toBe('   - sport.boxing "Boxing" (duration in min); also "boxing", "boxing"');
+    expect(q.stdout.split("\n")[2]).toBe('   - sport.boxing "Boxing" (duration in min); also "boxing", "boxeo"');
 
     const r = await log(v, { text: "rowing 30 min", events: [{ ...ev, create: true }] });
     expect(decisionLines(r.stdout)).toEqual(['1. Create metric sport.rowing: duration in min, sum, alias "rowing"']);

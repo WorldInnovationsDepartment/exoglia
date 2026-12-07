@@ -54,12 +54,12 @@ describe("an entity name without an exact match is unresolved (3.1)", () => {
     const v = gymVault([entityLine("overhead press", { aliases: ["press"] }), entityLine("leg press", { aliases: ["press"] })]);
     const head = v.git(["rev-parse", "HEAD"]);
 
-    const unknown = await log(v, { text: "seated row to the waist 12x70", events: [set("seated row to the waist", 12, 70)] });
+    const unknown = await log(v, { text: "remo sentado 12x70", events: [set("remo sentado", 12, 70)] });
     expect(unknown.code).toBe(0);
     const u = unknown.json as Json;
     expect(u.status).toBe("unresolved");
     expect(u.unresolved).toEqual([
-      expect.objectContaining({ kind: "entity", events: [1], name: "seated row to the waist", metric: "gym.set", entity_kind: "exercise", reason: "unknown" }),
+      expect.objectContaining({ kind: "entity", events: [1], name: "remo sentado", metric: "gym.set", entity_kind: "exercise", reason: "unknown" }),
     ]);
     const first = (u.unresolved as Json[])[0]!;
     // Every exercise of gym.set, with description and facets.
@@ -83,13 +83,13 @@ describe("an entity name without an exact match is unresolved (3.1)", () => {
 
     const both = await log(v, {
       text: "x",
-      events: [set("barbell squats", 10, 60), set("seated row to the waist", 12, 70), set("barbell squats", 8, 70), set("pull-up", 10)],
+      events: [set("barbell squats", 10, 60), set("remo sentado", 12, 70), set("barbell squats", 8, 70), set("pull-up", 10)],
     });
     const b = both.json as Json;
     expect(b.status).toBe("unresolved");
     expect((b.unresolved as Json[]).map((x) => [x.name, x.events])).toEqual([
       ["barbell squats", [1, 3]],
-      ["seated row to the waist", [2]],
+      ["remo sentado", [2]],
     ]);
     expect((b.message as string).split("\n")[0]).toBe(
       "Nothing logged: 2 names do not resolve. Decide what each means from the candidates and send the same batch again with a hint on its events; do not ask the user.",
